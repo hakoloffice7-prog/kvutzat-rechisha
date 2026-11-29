@@ -143,7 +143,9 @@ export default function OverviewPage() {
     const keys = ['city', 'project', 'category', 'status', 'payment', 'measuredFrom', 'measuredTo', 'updatedFrom', 'updatedTo', 'q']
     if (keys.some((k) => searchParams.get(k))) return new URLSearchParams(searchParams.toString())
     try {
-      return new URLSearchParams(localStorage.getItem(LAST_SEARCH_KEY) || '')
+      const saved = new URLSearchParams(localStorage.getItem(LAST_SEARCH_KEY) || '')
+      for (const k of ['measuredFrom', 'measuredTo', 'updatedFrom', 'updatedTo', 'q']) saved.delete(k)
+      return saved
     } catch {
       return new URLSearchParams()
     }
@@ -260,7 +262,11 @@ export default function OverviewPage() {
     if (updatedTo) params.set('updatedTo', updatedTo)
     if (search.trim()) params.set('q', search.trim())
     const query = params.toString()
-    try { localStorage.setItem(LAST_SEARCH_KEY, query) } catch {}
+    // חיפוש לפי דייר, תאריך מדידה ותאריך עדכון אחרון — לא נזכרים לפעם הבאה (מתאפסים בכניסה הבאה למסך);
+    // נשארים רק בכתובת, כדי ש"חזור" מתוך דייר/הזמנה יחזיר לאותה רשימה
+    const remembered = new URLSearchParams(params)
+    for (const k of ['measuredFrom', 'measuredTo', 'updatedFrom', 'updatedTo', 'q']) remembered.delete(k)
+    try { localStorage.setItem(LAST_SEARCH_KEY, remembered.toString()) } catch {}
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
   }, [selectedCityId, selectedProjectId, selectedCategoryIds, statusFilters, paymentStatusFilters, measuredFrom, measuredTo, updatedFrom, updatedTo, search, pathname, router])
 

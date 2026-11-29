@@ -22,6 +22,7 @@ import {
   ShoppingCart,
   CalendarDays,
   Wallet,
+  StickyNote,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
@@ -40,6 +41,7 @@ const navItems = [
   { href: '/voice-messages', label: 'הודעות קוליות', icon: Mic },
   { href: '/reports', label: 'דוחות', icon: FileSpreadsheet },
   { href: '/notifications', label: 'התראות', icon: Bell },
+  { href: '/notes', label: 'הערות', icon: StickyNote },
 ]
 
 export default function Sidebar({ role, name }: { role: Role; name: string | null }) {
