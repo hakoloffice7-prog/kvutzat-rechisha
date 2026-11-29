@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   LayoutDashboard,
   Building2,
@@ -23,25 +23,35 @@ import {
   CalendarDays,
   Wallet,
   StickyNote,
+  MoreVertical,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
 import { isStuck } from '@/lib/orderMetrics'
 import type { Role } from '@/components/RoleProvider'
 
+// התפריט הראשי — המסכים של העבודה היומית
 const navItems = [
   { href: '/dashboard', label: 'לוח פעולה', icon: LayoutDashboard },
   { href: '/orders', label: 'הזמנות', icon: ShoppingCart },
   { href: '/residents', label: 'דיירים', icon: Users },
   { href: '/calendar', label: 'יומן התקנות', icon: CalendarDays },
-  { href: '/cities', label: 'ערים ופרויקטים', icon: Building2 },
   { href: '/overview', label: 'סקירת פרויקט', icon: BarChart2 },
+  { href: '/notes', label: 'הערות', icon: StickyNote },
+  { href: '/notifications', label: 'התראות', icon: Bell },
+]
+// בתוך ⋮ (שלוש נקודות) — הגדרות ומסכים שלא משתמשים בהם כל יום
+const moreItems = [
   { href: '/suppliers', label: 'ספקים', icon: Truck },
   { href: '/categories', label: 'קטגוריות', icon: Package },
-  { href: '/voice-messages', label: 'הודעות קוליות', icon: Mic },
+  { href: '/cities', label: 'ערים ופרויקטים', icon: Building2 },
   { href: '/reports', label: 'דוחות', icon: FileSpreadsheet },
-  { href: '/notifications', label: 'התראות', icon: Bell },
-  { href: '/notes', label: 'הערות', icon: StickyNote },
+  { href: '/voice-messages', label: 'הודעות קוליות', icon: Mic },
+]
+const adminMoreItems = [
+  { href: '/money', label: 'כסף ונציגים', icon: Wallet },
+  { href: '/representatives', label: 'נציגים', icon: UserCircle },
+  { href: '/admin/users', label: 'ניהול משתמשים', icon: ShieldCheck },
 ]
 
 export default function Sidebar({ role, name }: { role: Role; name: string | null }) {
@@ -49,9 +59,20 @@ export default function Sidebar({ role, name }: { role: Role; name: string | nul
   const supabase = createClient()
   const [isOpen, setIsOpen] = useState(false)
 
-  const items = role === 'admin'
-    ? [...navItems, { href: '/money', label: 'כסף ונציגים', icon: Wallet }, { href: '/representatives', label: 'נציגים', icon: UserCircle }, { href: '/admin/users', label: 'ניהול משתמשים', icon: ShieldCheck }]
-    : navItems
+  const items = navItems
+  const more = role === 'admin' ? [...moreItems, ...adminMoreItems] : moreItems
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    function onDown(e: MouseEvent) {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [])
+  useEffect(() => { setMoreOpen(false) }, [pathname])
+  const isActivePath = (href: string) => pathname === href || pathname.startsWith(href + '/')
+  const moreActive = more.some((m) => isActivePath(m.href))
 
   // מספר ההזמנות התקועות ליד "לוח פעולה", ומספר התזכורות להיום בכפתור הפעמון
   const [stuckCount, setStuckCount] = useState(0)
@@ -144,6 +165,46 @@ export default function Sidebar({ role, name }: { role: Role; name: string | nul
               </Link>
             )
           })}
+
+          {/* ⋮ — הגדרות ומסכים נוספים */}
+          <div ref={moreRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              title="עוד: ספקים, קטגוריות, דוחות, הגדרות"
+              className={cn(
+                'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors w-full md:w-auto md:gap-1 md:py-2',
+                moreActive || moreOpen ? 'bg-white/25 text-white' : 'text-blue-50 hover:bg-white/15 hover:text-white'
+              )}
+            >
+              <MoreVertical className="h-5 w-5 flex-shrink-0 md:h-4 md:w-4" />
+              <span className="md:hidden">עוד</span>
+            </button>
+            {moreOpen && (
+              <div className="mt-1 space-y-1 pr-4 md:pr-0 md:space-y-0 md:absolute md:left-0 md:top-full md:z-50 md:min-w-[12rem] md:rounded-lg md:bg-white md:shadow-lg md:border md:border-gray-200 md:py-1">
+                {more.map((item) => {
+                  const Icon = item.icon
+                  const active = isActivePath(item.href)
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => { setMoreOpen(false); setIsOpen(false) }}
+                      className={cn(
+                        'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors md:rounded-none md:gap-2',
+                        active
+                          ? 'bg-white text-blue-700 md:bg-blue-50'
+                          : 'text-blue-50 hover:bg-white/15 md:text-gray-700 md:hover:bg-gray-100'
+                      )}
+                    >
+                      <Icon className="h-5 w-5 flex-shrink-0 md:h-4 md:w-4" />
+                      {item.label}
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </nav>
 
         <div className="p-4 border-t border-blue-600/50 md:p-0 md:border-0 md:flex md:items-center md:gap-3 md:shrink-0">
