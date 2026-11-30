@@ -132,8 +132,23 @@ async function readCampaignApi(body: Record<string, unknown>): Promise<any> {
   if (!Array.isArray(json) && String(json.status || '').toUpperCase() === 'ERROR') throw new Error(`${json.note || 'שגיאה מהמרכזיה'} (קוד ${json.errorCode ?? '?'})`)
   return json
 }
+// בתיעוד סדר התאריכים לא חד-משמעי (fromDate = היום כברירת מחדל, toDate = 30 יום אחורה),
+// ובחשבון שלנו הסדר הרגיל החזיר שגיאת שרת — לכן מנסים כמה צורות עד שאחת עובדת
 export async function readCampaigns(fromDate: string, toDate: string) {
-  return readCampaignApi({ action: 'campaignsHistory', fromDate, toDate })
+  const attempts: Record<string, unknown>[] = [
+    { fromDate: toDate, toDate: fromDate },
+    { fromDate, toDate },
+    {},
+  ]
+  let lastError: unknown
+  for (const dates of attempts) {
+    try {
+      return await readCampaignApi({ action: 'campaignsHistory', ...dates })
+    } catch (e) {
+      lastError = e
+    }
+  }
+  throw lastError
 }
 export async function readCampaignReport(campaignId: string) {
   return readCampaignApi({ action: 'campaignReport', campaignId: Number(campaignId) })
