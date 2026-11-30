@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Loader2, AlertTriangle, Clock } from 'lucide-react'
 import { OrderNumber } from '@/components/OrderNumber'
 import { RemindersPanel } from '@/components/RemindersPanel'
+import { MissedCallsPanel } from '@/components/MissedCallsPanel'
 import { STATUS_LABELS, formatCurrency, formatStatusDate } from '@/lib/utils'
 import {
   AWAITING_STATUSES, STUCK_DAYS, VERY_STUCK_DAYS, DEFAULT_SUPPLIER_MIN, isOpen, isStuck, lastUpdated, daysSince,
@@ -244,6 +245,9 @@ export function ActionBoard() {
           )}
         </CardContent>
       </Card>
+
+      {/* שיחות שלא נענו היום (מטכנוליין) */}
+      <MissedCallsPanel />
 
       {/* תזכורות פתוחות */}
       <RemindersPanel title="תזכורות פתוחות" />
