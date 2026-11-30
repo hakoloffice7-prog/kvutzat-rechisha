@@ -30,12 +30,12 @@ function NodeRow({ node, depth }: { node: PbxNode; depth: number }) {
 }
 
 type Tab = 'tree' | 'numbers' | 'inbound' | 'outbound' | 'campaigns'
+// לשונית "מבנה השלוחות" הוסרה מהתצוגה לבקשת המשתמש (לא שימושית); הקוד נשאר
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'tree', label: 'מבנה השלוחות' },
-  { key: 'numbers', label: 'מספרים' },
   { key: 'inbound', label: 'שיחות נכנסות' },
   { key: 'outbound', label: 'שיחות יוצאות' },
   { key: 'campaigns', label: 'צינתוקים והודעות קוליות' },
+  { key: 'numbers', label: 'מספרים' },
 ]
 const CALL_STATUS: Record<string, string> = {
   answered: 'ענה', ANSWER: 'ענה', noAnswer: 'לא ענה', NOANSWER: 'לא ענה', 'NO ANSWER': 'לא ענה',
@@ -51,7 +51,7 @@ const td = 'p-2'
 
 export default function PbxPage() {
   const isAdmin = useIsAdmin()
-  const [tab, setTab] = useState<Tab>('tree')
+  const [tab, setTab] = useState<Tab>('inbound')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [tree, setTree] = useState<Record<string, PbxNode> | null>(null)
