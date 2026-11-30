@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { useIsAdmin } from '@/components/RoleProvider'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Loader2, RefreshCw } from 'lucide-react'
+import { Loader2, RefreshCw, FileSpreadsheet, Printer } from 'lucide-react'
 
 type PbxNode = { id: string; name?: string; extension?: string; type?: string; children?: Record<string, PbxNode>; settings?: unknown }
 
@@ -97,6 +97,61 @@ export default function PbxPage() {
   }
   useEffect(() => { if (isAdmin) load(tab) }, [isAdmin, tab])
 
+  // ייצוא של מה שמוצג עכשיו (שיחות נכנסות / יוצאות / קמפיינים / דוח קמפיין / מספרים) — לאקסל או להדפסה/PDF
+  function exportTable(): { title: string; headers: string[]; rows: (string | number)[][] } | null {
+    const list: any[] = tab === 'campaigns' ? (Array.isArray(data) ? data : []) : (data?.calls || data?.numbers || [])
+    const range = `${from}–${to}`
+    if (report) return {
+      title: `דוח קמפיין ${report.title}`,
+      headers: ['טלפון', 'שם', 'מצב', 'הקיש', 'משך', 'ניסיונות', 'שעה', 'סיבת ניתוק'],
+      rows: (report.data?.calls || []).map((c: any) => [c.phone, c.name, CALL_STATUS[c.status] || c.status, c.digits || '', c.duration, c.retries, c.lastCall, c.q850Text]),
+    }
+    if (tab === 'inbound') return {
+      title: `שיחות נכנסות ${range}`,
+      headers: ['מתי', 'מי התקשר', 'משך', 'נכנס ל', 'הגיע עד', 'מי ענה'],
+      rows: list.map((c) => [unixTime(c.start), c.phone || 'חסוי', secs(c.seconds), c.entryName, c.lastName, (c.recordings || []).map((r: any) => r.answerPhone).filter(Boolean).join(', ')]),
+    }
+    if (tab === 'outbound') return {
+      title: `שיחות יוצאות ${range}`,
+      headers: ['מתי', 'מקור', 'חויג אל', 'מצב', 'צלצול (שניות)', 'שיחה'],
+      rows: list.map((c) => [unixTime(c.time), c.source === 'campaign' ? 'קמפיין' : `שלוחה ${c.extension || ''}`, c.target, c.answered ? 'ענה' : (CALL_STATUS[c.status] || c.status), c.ringSeconds, secs(c.talkSeconds)]),
+    }
+    if (tab === 'campaigns') return {
+      title: `צינתוקים והודעות קוליות ${range}`,
+      headers: ['כותרת', 'מצב', 'התחיל', 'נמענים', 'חויגו', 'ענו', 'ממתינים לניסיון חוזר', 'עלות'],
+      rows: list.map((c) => [c.title, CAMPAIGN_STATUS[c.active] || c.active, c.start_time, c.total_phones, c.total_sent, c.answerd_calls, c.retries_list, c.billing]),
+    }
+    if (tab === 'numbers') return {
+      title: 'מספרים',
+      headers: ['מספר', 'ראשי', 'תווית', 'לאן מגיע'],
+      rows: list.map((n) => [n.number, n.isPrimary ? 'כן' : '', n.label, n.routesTo === 'root' ? 'תפריט ראשי' : n.extName]),
+    }
+    return null
+  }
+  async function toExcel() {
+    const t = exportTable()
+    if (!t || !t.rows.length) return
+    const XLSX = await import('xlsx')
+    const ws = XLSX.utils.aoa_to_sheet([t.headers, ...t.rows])
+    const wb = XLSX.utils.book_new()
+    wb.Workbook = { Views: [{ RTL: true }] }
+    XLSX.utils.book_append_sheet(wb, ws, 'דוח')
+    XLSX.writeFile(wb, `${t.title.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`)
+  }
+  function toPrint() {
+    const t = exportTable()
+    if (!t || !t.rows.length) return
+    const esc = (v: unknown) => String(v ?? '').replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch] as string))
+    const w = window.open('', '_blank')
+    if (!w) return
+    w.document.write(`<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><title>${esc(t.title)}</title>
+<style>body{font-family:Arial,sans-serif;font-size:12px;margin:16px}h1{font-size:18px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:4px 6px;text-align:right}th{background:#f3f4f6}</style></head>
+<body><h1>${esc(t.title)}</h1><table><thead><tr>${t.headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r) => `<tr>${r.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+<script>window.onload=function(){setTimeout(function(){window.print()},300)}</script></body></html>`)
+    w.document.close()
+  }
+  const canExport = !!(report ? (report.data?.calls || []).length : (tab === 'campaigns' ? (Array.isArray(data) && data.length) : (data?.calls?.length || data?.numbers?.length)))
+
   if (!isAdmin) return <p className="text-gray-500">המסך הזה זמין למנהלים בלבד.</p>
 
   const rows: any[] = tab === 'campaigns' ? (Array.isArray(data) ? data : []) : (data?.calls || data?.numbers || [])
@@ -108,9 +163,17 @@ export default function PbxPage() {
           <h1 className="text-3xl font-bold text-gray-900">מבנה המרכזיה</h1>
           <p className="text-gray-500 mt-1">המרכזיה בטכנוליין — לצפייה בלבד, לא משנה כלום במרכזיה</p>
         </div>
-        <Button variant="outline" onClick={() => load()} disabled={loading}>
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4 ml-1" />} רענן
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={toExcel} disabled={!canExport} title="הורדת מה שמוצג לאקסל">
+            <FileSpreadsheet className="h-4 w-4 ml-1" /> אקסל
+          </Button>
+          <Button variant="outline" onClick={toPrint} disabled={!canExport} title="הדפסה או שמירה כ-PDF">
+            <Printer className="h-4 w-4 ml-1" /> PDF / הדפסה
+          </Button>
+          <Button variant="outline" onClick={() => load()} disabled={loading}>
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4 ml-1" />} רענן
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1 border-b">
