@@ -45,7 +45,15 @@ export async function POST(request: Request) {
   const keys: KeysMap = {}
   for (let d = 1; d <= 8; d++) {
     const k = data.keys?.[String(d)]
-    if (k && ['answer', 'replay', 'secretary'].includes(k.action)) keys[String(d)] = { action: k.action, label: String(k.label || '').slice(0, 60), reply: String(k.reply || '').slice(0, 200) }
+    if (!k || !['answer', 'replay', 'secretary', 'route'].includes(k.action)) continue
+    let target: string | undefined
+    if (k.action === 'route') {
+      const t = String(k.target || '')
+      if (/^\/[1-9]$/.test(t)) target = t
+      else if (t.startsWith('phone:') && normalizePhone(t.slice(6))) target = `phone:${normalizePhone(t.slice(6))}`
+      else return NextResponse.json({ error: `במקש ${d} צריך לבחור לאן להעביר (שלוחה או טלפון תקין)` }, { status: 400 })
+    }
+    keys[String(d)] = { action: k.action, label: String(k.label || '').slice(0, 60), reply: String(k.reply || '').slice(0, 200), ...(target ? { target } : {}) }
   }
   const dialRetries = Number(data.dialRetries) || 3
   const phones = recipients.map((r) => r.phone)

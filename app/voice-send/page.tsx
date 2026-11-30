@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Loader2, Mic, Square, Send, PhoneCall, Calculator, FileSpreadsheet, Trash2 } from 'lucide-react'
 import { MultiSelect } from '@/components/MultiSelect'
 import { STATUS_LABELS, STATUS_ORDER, formatStatusDate } from '@/lib/utils'
-import { KEY_ACTION_LABELS, MAX_RECIPIENTS, type KeyAction, type KeysMap } from '@/lib/voiceCampaign'
+import { KEY_ACTION_LABELS, MAX_RECIPIENTS, ROUTE_TARGETS, type KeyAction, type KeysMap } from '@/lib/voiceCampaign'
 
 type Option = { id: string; name: string }
 type OrderRow = {
@@ -24,6 +24,7 @@ const DEFAULT_KEYS: KeysMap = {
   '1': { action: 'answer', label: 'מעוניין, היום מתאים' },
   '2': { action: 'answer', label: 'מעוניין, בקבוצה הבאה' },
   '3': { action: 'answer', label: 'לא מעוניין' },
+  '4': { action: 'secretary', label: 'ביקש לדבר עם המזכירות' },
 }
 const digitsOf = (p: string) => p.replace(/\D/g, '')
 
@@ -164,7 +165,7 @@ export default function VoiceSendPage() {
     try { const r = await toWav(file); setAudio({ ...r, url: URL.createObjectURL(r.wav) }) } catch { setMsg({ type: 'error', text: 'לא הצלחנו לקרוא את הקובץ. נסו קובץ WAV או MP3.' }) }
   }
 
-  function setKey(d: string, patch: Partial<{ action: KeyAction; label: string; reply: string }>) {
+  function setKey(d: string, patch: Partial<{ action: KeyAction; label: string; reply: string; target: string }>) {
     setKeys((prev) => {
       const cur = prev[d] || { action: 'none' as KeyAction }
       const next = { ...prev, [d]: { ...cur, ...patch } }
@@ -214,18 +215,40 @@ export default function VoiceSendPage() {
   }
 
   const CALL_STATUS: Record<string, string> = { answered: 'ענה', noAnswer: 'לא ענה', busy: 'תפוס', failed: 'נכשל' }
-  const detailRows: { phone: string; name: string | null; resident_id: string | null; answer: string; answeredAt: string; call: string }[] = (details?.recipients || []).map((r: any) => {
-    const ans = [...(details?.answers || [])].reverse().find((a) => a.phone === r.phone)
+  const openCamp = campaigns.find((x) => x.id === openId)
+  // זמן בשעון ישראל (שניות מתחילת היום) ותאריך — להשוואה לשעת השיחה בדוח של טכנוליין
+  const ilDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })
+  const ilSecs = (iso: string) => { const [h, m, sec] = new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jerusalem', hour12: false }).split(':').map(Number); return h * 3600 + m * 60 + sec }
+  const hmsSecs = (t: string) => { const [h, m, sec] = (t || '').split(':').map(Number); return (h || 0) * 3600 + (m || 0) * 60 + (sec || 0) }
+  const afterText = (mins: number) => mins < 1 ? 'מיד' : mins < 60 ? `${Math.round(mins)} דק' אחרי השליחה` : mins < 1440 ? `${Math.round(mins / 60)} שעות אחרי השליחה` : `${Math.round(mins / 1440)} ימים אחרי השליחה`
+  type Ans = { label: string; at: string; after: string; callback: boolean }
+  const detailRows: { phone: string; name: string | null; resident_id: string | null; answer: string; answeredAt: string; call: string; answers: Ans[]; callback: boolean }[] = (details?.recipients || []).map((r: any) => {
     const call = (details?.calls || []).find((c) => digitsOf(c.phone || '') === r.phone)
-    return { ...r, answer: ans?.label || '', answeredAt: ans?.answered_at || '', call: call ? (CALL_STATUS[call.status] || call.status) : '' }
+    const answeredCall = call?.status === 'answered'
+    const callEnd = call?.lastCall ? hmsSecs(call.lastCall) + hmsSecs(`0:${call.duration || '0:0'}`) : 0
+    const answers: Ans[] = (details?.answers || []).filter((a) => a.phone === r.phone).map((a) => {
+      const sameDay = openCamp ? ilDay(a.answered_at) === ilDay(openCamp.created_at) : true
+      // שיחה חוזרת: הנמען לא ענה לשיחה היוצאת, או שההקשה הגיעה יותר מ-2 דקות אחרי סוף השיחה היוצאת
+      const callback = !answeredCall || !sameDay || (callEnd > 0 && ilSecs(a.answered_at) > callEnd + 120)
+      const mins = openCamp ? (new Date(a.answered_at).getTime() - new Date(openCamp.created_at).getTime()) / 60000 : 0
+      return { label: a.label, at: a.answered_at, after: afterText(mins), callback }
+    })
+    const last = answers[answers.length - 1]
+    const callText = !call ? '' : answeredCall ? `ענה${call.duration ? ` · הקשיב ${call.duration}` : ''}` : (CALL_STATUS[call.status] || call.status)
+    return { ...r, answers, answer: last?.label || (answeredCall ? '' : ''), answeredAt: last?.at || '', callback: !!last?.callback, call: callText }
   })
-  const answerCounts = detailRows.reduce((m, r) => { const k = r.answer || 'לא הקיש'; m[k] = (m[k] || 0) + 1; return m }, {} as Record<string, number>)
+  const answerCounts = detailRows.reduce((m, r) => { const k = r.answer || (r.call.startsWith('ענה') ? 'הקשיב ולא הקיש' : 'לא הקיש'); m[k] = (m[k] || 0) + 1; return m }, {} as Record<string, number>)
+  const callbackCount = detailRows.filter((r) => r.callback).length
 
   async function exportExcel() {
     const c = campaigns.find((x) => x.id === openId)
     if (!c || !detailRows.length) return
     const XLSX = await import('xlsx')
-    const ws = XLSX.utils.json_to_sheet(detailRows.map((r) => ({ 'שם': r.name || '', 'טלפון': r.phone, 'מצב שיחה': r.call, 'תשובה': r.answer || 'לא הקיש', 'מתי ענה': r.answeredAt ? new Date(r.answeredAt).toLocaleString('he-IL') : '' })))
+    const ws = XLSX.utils.json_to_sheet(detailRows.map((r) => ({
+      'שם': r.name || '', 'טלפון': r.phone, 'השיחה היוצאת': r.call, 'תשובה': r.answer || (r.call.startsWith('ענה') ? 'הקשיב ולא הקיש' : 'לא הקיש'),
+      'מתי ענה': r.answeredAt ? new Date(r.answeredAt).toLocaleString('he-IL') : '', 'כמה זמן אחרי השליחה': r.answers.length ? r.answers[r.answers.length - 1].after : '',
+      'שיחה חוזרת': r.callback ? 'כן' : '', 'תשובות קודמות': r.answers.slice(0, -1).map((a) => a.label).join(', '),
+    })))
     const wb = XLSX.utils.book_new()
     wb.Workbook = { Views: [{ RTL: true }] }
     XLSX.utils.book_append_sheet(wb, ws, 'תשובות')
@@ -336,7 +359,18 @@ export default function VoiceSendPage() {
                     {k?.action === 'answer' && (
                       <Input value={k.label || ''} onChange={(e) => setKey(d, { label: e.target.value })} placeholder="מה התשובה, למשל: מאשר" className="w-56 h-9" />
                     )}
-                    {(k?.action === 'answer' || k?.action === 'secretary') && (
+                    {k?.action === 'route' && (
+                      <>
+                        <select value={k.target?.startsWith('phone:') ? 'phone' : (k.target || '')} onChange={(e) => setKey(d, { target: e.target.value === 'phone' ? 'phone:' : e.target.value })} className="h-9 rounded-md border border-gray-200 bg-white px-2">
+                          <option value="">לאן להעביר?</option>
+                          {ROUTE_TARGETS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                        </select>
+                        {k.target?.startsWith('phone:') && (
+                          <Input value={k.target.slice(6)} onChange={(e) => setKey(d, { target: `phone:${e.target.value}` })} placeholder="מספר טלפון" className="w-40 h-9" dir="ltr" />
+                        )}
+                      </>
+                    )}
+                    {(k?.action === 'answer' || k?.action === 'secretary' || k?.action === 'route') && (
                       <Input value={k.reply || ''} onChange={(e) => setKey(d, { reply: e.target.value })} placeholder={k.action === 'answer' ? 'מה הלקוח ישמע אחרי ההקשה (לא חובה)' : 'מה ישמע לפני ההעברה (לא חובה)'} className="flex-1 min-w-[200px] h-9" />
                     )}
                   </div>
@@ -394,17 +428,27 @@ export default function VoiceSendPage() {
                         <div className="space-y-2">
                           <div className="flex flex-wrap items-center gap-2 text-sm">
                             {Object.entries(answerCounts).map(([k, n]) => <span key={k} className="rounded-full bg-gray-100 px-2 py-0.5">{k}: <b>{n}</b></span>)}
+                            {callbackCount > 0 && <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5">חזרו והקישו בשיחה חוזרת: <b>{callbackCount}</b></span>}
                             <Button variant="outline" size="sm" onClick={exportExcel}><FileSpreadsheet className="h-4 w-4 ml-1" />אקסל</Button>
                           </div>
                           <table className="w-full text-sm">
-                            <thead className="bg-gray-50 text-gray-600"><tr><th className="text-right p-2">שם</th><th className="text-right p-2">טלפון</th><th className="text-right p-2">מצב שיחה</th><th className="text-right p-2">תשובה</th><th className="text-right p-2">מתי</th></tr></thead>
+                            <thead className="bg-gray-50 text-gray-600"><tr><th className="text-right p-2">שם</th><th className="text-right p-2">טלפון</th><th className="text-right p-2">השיחה היוצאת</th><th className="text-right p-2">תשובה</th><th className="text-right p-2">מתי ואיך</th></tr></thead>
                             <tbody>{detailRows.map((r) => (
                               <tr key={r.phone} className="border-b">
                                 <td className="p-2">{r.resident_id ? <Link href={`/residents/${r.resident_id}`} className="hover:text-blue-600">{r.name}</Link> : (r.name || '—')}</td>
                                 <td className="p-2" dir="ltr">{r.phone}</td>
                                 <td className="p-2">{r.call || '—'}</td>
-                                <td className={`p-2 font-medium ${r.answer ? 'text-blue-700' : 'text-gray-400'}`}>{r.answer || 'לא הקיש'}</td>
-                                <td className="p-2 text-xs text-gray-500">{r.answeredAt ? new Date(r.answeredAt).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</td>
+                                <td className="p-2">
+                                  {r.answer ? <span className="font-medium text-blue-700">{r.answer}</span> : <span className="text-gray-400">{r.call.startsWith('ענה') ? 'הקשיב ולא הקיש' : 'לא הקיש'}</span>}
+                                  {r.answers.length > 1 && <div className="text-[11px] text-gray-500">קודם: {r.answers.slice(0, -1).map((a) => a.label).join(', ')}</div>}
+                                </td>
+                                <td className="p-2 text-xs text-gray-500">
+                                  {r.answeredAt && <>
+                                    {new Date(r.answeredAt).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                                    {' · '}{r.answers[r.answers.length - 1].after}
+                                    {r.callback && <span className="mr-1 rounded bg-amber-100 text-amber-800 px-1">חזר והקיש בשיחה חוזרת</span>}
+                                  </>}
+                                </td>
                               </tr>
                             ))}</tbody>
                           </table>
