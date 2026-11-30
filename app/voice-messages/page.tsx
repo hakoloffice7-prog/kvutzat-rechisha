@@ -12,6 +12,7 @@ import {
   sampleValues,
   unknownPlaceholders,
   type VoiceTemplateKey,
+  REMINDERS_PAUSED,
 } from '@/lib/voiceTemplates'
 
 export default function VoiceMessagesPage() {
@@ -138,6 +139,9 @@ export default function VoiceMessagesPage() {
                   <div>
                     <h2 className="font-semibold text-gray-900">{tpl.title}</h2>
                     <p className="text-xs text-gray-500">{tpl.description}</p>
+                    {REMINDERS_PAUSED && key !== 'purchase' && (
+                      <p className="text-xs font-medium text-orange-600 mt-1">⏸ מוקפא — ההודעה הזו לא נשלחת כרגע</p>
+                    )}
                   </div>
                 </div>
                 <span className={`text-xs rounded-full px-2 py-0.5 ${isDefault ? 'bg-gray-100 text-gray-500' : 'bg-green-100 text-green-700'}`}>

@@ -2,6 +2,9 @@
 // קובץ משותף לשרת (שליחה) ולדפדפן (מסך עריכה + תצוגה מקדימה) - בלי תלויות.
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+// הוקפא לבקשת המשתמש (30.11.2026): תזכורות מדידה והתקנה לא יוצאות. להפעלה מחדש — false
+export const REMINDERS_PAUSED = true
+
 export type VoiceTemplateKey = 'purchase' | 'measurement_reminder' | 'installation_reminder'
 
 export type VoiceVar = { name: string; description: string; sample: string }

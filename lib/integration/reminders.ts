@@ -2,7 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isHoliday } from '@/lib/holidays'
 import { normalizePhone, sendVoiceMessage } from '@/lib/integration/pbx'
-import { loadVoiceTemplate, renderVoiceText } from '@/lib/voiceTemplates'
+import { loadVoiceTemplate, renderVoiceText, REMINDERS_PAUSED } from '@/lib/voiceTemplates'
 
 export type ReminderKind = 'measurement' | 'installation'
 
@@ -122,6 +122,7 @@ export async function sendOrderReminder(
 ): Promise<ReminderResult> {
   const k = REMINDER_KINDS[kind]
   const skip = (reason: string): ReminderResult => ({ orderId, kind, result: 'skipped', reason })
+  if (REMINDERS_PAUSED) return skip('paused')
 
   const { data, error } = await admin
     .from('orders')
