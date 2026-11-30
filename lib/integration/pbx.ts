@@ -69,12 +69,14 @@ export async function sendVoiceMessage(phone: string, text: string, ref: string)
 
 // ---------- קריאה בלבד: מבנה השלוחות של המרכזיה (למסך "מבנה המרכזיה") ----------
 // foldersList / folderSettings מחזירים JSON בלי שדה status, לכן לא דרך call()
-async function readIvr(body: Record<string, unknown>): Promise<any> {
-  const res = await fetch(baseUrl('ivrFilesApi.php'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey() },
-    body: JSON.stringify({ ...body, apiKey: apiKey() }),
+// לפי התיעוד: קריאות הן GET עם הפרמטרים בכתובת (כולל apiKey)
+async function readIvr(params: Record<string, string>): Promise<any> {
+  const qs = new URLSearchParams({ ...params, apiKey: apiKey() })
+  const res = await fetch(`${baseUrl('ivrFilesApi.php')}?${qs}`, {
+    method: 'GET',
+    headers: { 'X-Api-Key': apiKey() },
     signal: AbortSignal.timeout(20000),
+    cache: 'no-store',
   })
   const json = await res.json().catch(() => null)
   if (!json) throw new Error(`המרכזיה החזירה תשובה לא קריאית (HTTP ${res.status})`)
