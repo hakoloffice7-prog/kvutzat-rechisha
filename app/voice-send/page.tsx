@@ -1,0 +1,423 @@
+'use client'
+
+// הודעה קולית לקבוצה: בוחרים נמענים (לקוחות לפי מוצר/עיר/סטטוס + מספרים חופשיים), הודעה בטקסט או בהקלטה,
+// מה כל מקש עושה — ושולחים דרך טכנוליין. התשובות (מי הקיש מה) נרשמות ומוצגות כאן, ליד כל נמען.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import { createClient } from '@/lib/supabase/client'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Loader2, Mic, Square, Send, PhoneCall, Calculator, FileSpreadsheet, Trash2 } from 'lucide-react'
+import { MultiSelect } from '@/components/MultiSelect'
+import { STATUS_LABELS, STATUS_ORDER, formatStatusDate } from '@/lib/utils'
+import { KEY_ACTION_LABELS, MAX_RECIPIENTS, type KeyAction, type KeysMap } from '@/lib/voiceCampaign'
+
+type Option = { id: string; name: string }
+type OrderRow = {
+  id: string; status: string; category_id: string | null
+  residents: { id: string; name: string; phone: string | null; phone2: string | null; projects: { city_id: string } | null } | null
+}
+type Campaign = { id: string; title: string; message: string; keys: KeysMap; is_test: boolean; recipients_count: number; status: string; error: string | null; created_by_name: string | null; created_at: string }
+
+const DEFAULT_KEYS: KeysMap = {
+  '1': { action: 'answer', label: 'מעוניין, היום מתאים' },
+  '2': { action: 'answer', label: 'מעוניין, בקבוצה הבאה' },
+  '3': { action: 'answer', label: 'לא מעוניין' },
+}
+const digitsOf = (p: string) => p.replace(/\D/g, '')
+
+// המרה של כל הקלטה (מהמיקרופון או מקובץ) ל-WAV מונו 8kHz — הפורמט הבטוח למרכזיה
+async function toWav(blob: Blob): Promise<{ wav: Blob; seconds: number }> {
+  const ctx = new AudioContext()
+  const decoded = await ctx.decodeAudioData(await blob.arrayBuffer())
+  await ctx.close()
+  const rate = 8000
+  const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate)
+  const src = offline.createBufferSource()
+  src.buffer = decoded
+  src.connect(offline.destination)
+  src.start()
+  const rendered = await offline.startRendering()
+  const pcm = rendered.getChannelData(0)
+  const buf = new ArrayBuffer(44 + pcm.length * 2)
+  const v = new DataView(buf)
+  const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)) }
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ')
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true)
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.length * 2, true)
+  for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true) }
+  return { wav: new Blob([buf], { type: 'audio/wav' }), seconds: Math.round(decoded.duration) }
+}
+
+export default function VoiceSendPage() {
+  const supabase = createClient()
+  const [cities, setCities] = useState<Option[]>([])
+  const [categories, setCategories] = useState<Option[]>([])
+  const [orders, setOrders] = useState<OrderRow[]>([])
+  const [loading, setLoading] = useState(true)
+
+  // נמענים
+  const [cityIds, setCityIds] = useState<string[]>([])
+  const [categoryIds, setCategoryIds] = useState<string[]>([])
+  const [statuses, setStatuses] = useState<string[]>([])
+  const [includePhone2, setIncludePhone2] = useState(false)
+  const [unchecked, setUnchecked] = useState<Set<string>>(new Set())
+  const [freeText, setFreeText] = useState('')
+
+  // הודעה
+  const [title, setTitle] = useState('')
+  const [mode, setMode] = useState<'text' | 'audio'>('text')
+  const [text, setText] = useState('')
+  const [audio, setAudio] = useState<{ wav: Blob; seconds: number; url: string } | null>(null)
+  const [recording, setRecording] = useState(false)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const [keys, setKeys] = useState<KeysMap>(DEFAULT_KEYS)
+  const [dialRetries, setDialRetries] = useState(3)
+  const [testPhone, setTestPhone] = useState('')
+
+  const [busy, setBusy] = useState<'' | 'demo' | 'test' | 'send'>('')
+  const [msg, setMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
+
+  // היסטוריה ותוצאות
+  const [campaigns, setCampaigns] = useState<Campaign[]>([])
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [details, setDetails] = useState<{ recipients: any[]; answers: any[]; calls: any[] } | null>(null)
+
+  async function loadCampaigns() {
+    const { data } = await supabase.from('voice_campaigns').select('*').order('created_at', { ascending: false }).limit(30)
+    setCampaigns((data as Campaign[]) || [])
+  }
+
+  useEffect(() => {
+    ;(async () => {
+      const [{ data: c }, { data: cats }, { data: ords }] = await Promise.all([
+        supabase.from('cities').select('id, name').order('name'),
+        supabase.from('categories').select('id, name').order('name'),
+        supabase.from('orders').select('id, status, category_id, residents(id, name, phone, phone2, projects(city_id))').neq('status', 'cancelled'),
+      ])
+      setCities(c || [])
+      setCategories(cats || [])
+      setOrders((ords as unknown as OrderRow[]) || [])
+      setLoading(false)
+    })()
+    loadCampaigns()
+  }, [])
+
+  // רשימת הנמענים מהמערכת לפי הסינון (טלפון אחד = נמען אחד)
+  const filtered = useMemo(() => {
+    if (!cityIds.length && !categoryIds.length && !statuses.length) return []
+    const byPhone = new Map<string, { phone: string; name: string; residentId: string; orderId: string; category: string; status: string }>()
+    const catName = new Map(categories.map((c) => [c.id, c.name]))
+    for (const o of orders) {
+      const r = o.residents
+      if (!r) continue
+      if (cityIds.length && !cityIds.includes(r.projects?.city_id || '')) continue
+      if (categoryIds.length && !categoryIds.includes(o.category_id || '')) continue
+      if (statuses.length && !statuses.includes(o.status)) continue
+      for (const p of [r.phone, includePhone2 ? r.phone2 : null]) {
+        const d = digitsOf(p || '')
+        if (d.length < 9 || byPhone.has(d)) continue
+        byPhone.set(d, { phone: d, name: r.name, residentId: r.id, orderId: o.id, category: catName.get(o.category_id || '') || '', status: o.status })
+      }
+    }
+    return Array.from(byPhone.values()).sort((a, b) => a.name.localeCompare(b.name, 'he'))
+  }, [orders, categories, cityIds, categoryIds, statuses, includePhone2])
+
+  // מספרים חופשיים: שורה לכל מספר, אפשר להוסיף שם אחרי פסיק
+  const freeRecipients = useMemo(() => freeText.split('\n').map((line) => {
+    const [p, ...rest] = line.split(/[,\t]/)
+    return { phone: digitsOf(p || ''), name: rest.join(' ').trim() || undefined }
+  }).filter((r) => r.phone.length >= 9), [freeText])
+
+  const selected = filtered.filter((r) => !unchecked.has(r.phone))
+  const allRecipients = [
+    ...selected.map((r) => ({ phone: r.phone, name: r.name, residentId: r.residentId, orderId: r.orderId })),
+    ...freeRecipients.filter((f) => !selected.some((s) => s.phone === f.phone)),
+  ]
+
+  async function startRecording() {
+    setMsg(null)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const rec = new MediaRecorder(stream)
+      const chunks: Blob[] = []
+      rec.ondataavailable = (e) => chunks.push(e.data)
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop())
+        try { const r = await toWav(new Blob(chunks)); setAudio({ ...r, url: URL.createObjectURL(r.wav) }) } catch { setMsg({ type: 'error', text: 'לא הצלחנו לעבד את ההקלטה' }) }
+      }
+      rec.start()
+      recorderRef.current = rec
+      setRecording(true)
+    } catch {
+      setMsg({ type: 'error', text: 'אין גישה למיקרופון. צריך לאשר בדפדפן שימוש במיקרופון.' })
+    }
+  }
+  function stopRecording() {
+    recorderRef.current?.stop()
+    setRecording(false)
+  }
+  async function pickFile(file: File | undefined) {
+    if (!file) return
+    setMsg(null)
+    try { const r = await toWav(file); setAudio({ ...r, url: URL.createObjectURL(r.wav) }) } catch { setMsg({ type: 'error', text: 'לא הצלחנו לקרוא את הקובץ. נסו קובץ WAV או MP3.' }) }
+  }
+
+  function setKey(d: string, patch: Partial<{ action: KeyAction; label: string; reply: string }>) {
+    setKeys((prev) => {
+      const cur = prev[d] || { action: 'none' as KeyAction }
+      const next = { ...prev, [d]: { ...cur, ...patch } }
+      if (next[d].action === 'none') delete next[d]
+      return next
+    })
+  }
+
+  async function submit(kind: 'demo' | 'test' | 'send') {
+    setMsg(null)
+    if (mode === 'text' && !text.trim()) return setMsg({ type: 'error', text: 'כתבו את נוסח ההודעה' })
+    if (mode === 'audio' && !audio) return setMsg({ type: 'error', text: 'הקליטו או צרפו קובץ הקלטה' })
+    if (kind !== 'test' && !allRecipients.length) return setMsg({ type: 'error', text: 'לא נבחרו נמענים' })
+    if (kind === 'test' && digitsOf(testPhone).length < 9) return setMsg({ type: 'error', text: 'הקלידו מספר טלפון לשיחת הבדיקה' })
+    if (kind === 'send' && !confirm(`לשלוח את ההודעה ל-${allRecipients.length} נמענים?\nהשליחה עולה יחידות מהחשבון בטכנוליין.`)) return
+    setBusy(kind)
+    try {
+      const fd = new FormData()
+      fd.append('data', JSON.stringify({
+        title: title.trim() || 'הודעה לקבוצה', text: mode === 'text' ? text : '', keys, dialRetries, mode: kind,
+        recipients: allRecipients, testPhone,
+      }))
+      if (mode === 'audio' && audio) fd.append('audio', audio.wav, 'message.wav')
+      const res = await fetch('/api/pbx/campaign', { method: 'POST', body: fd })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'השליחה נכשלה')
+      const skipped = (json.errorPhones || 0) + (json.blockedPhones || 0)
+      if (kind === 'demo') setMsg({ type: 'ok', text: `נבדק בלי לשלוח: ${json.phones} נמענים יקבלו את ההודעה${skipped ? ` (${skipped} מספרים לא תקינים או חסומים)` : ''}. עלות משוערת: ${json.billing} יחידות${json.fileLong ? ` · אורך ההודעה ${json.fileLong} שניות` : ''}.` })
+      else if (kind === 'test') setMsg({ type: 'ok', text: 'שיחת הבדיקה יצאה. הטלפון יצלצל בעוד כמה שניות — אפשר לנסות את המקשים.' })
+      else setMsg({ type: 'ok', text: `ההודעה נשלחה ל-${json.phones} נמענים${skipped ? ` (${skipped} לא נשלחו — מספר לא תקין או חסום)` : ''}. התשובות יופיעו למטה.` })
+      if (kind !== 'demo') { loadCampaigns(); if (json.id) openCampaign(json.id) }
+    } catch (e: any) {
+      setMsg({ type: 'error', text: e?.message || 'השליחה נכשלה' })
+    }
+    setBusy('')
+  }
+
+  async function openCampaign(id: string) {
+    setOpenId(id)
+    setDetails(null)
+    const [{ data: recipients }, { data: answers }, report] = await Promise.all([
+      supabase.from('voice_campaign_recipients').select('phone, name, resident_id').eq('campaign_id', id),
+      supabase.from('voice_campaign_answers').select('phone, digit, label, answered_at').eq('campaign_id', id).order('answered_at'),
+      fetch(`/api/pbx/campaign/report?id=${id}`).then((r) => r.json()).catch(() => ({ calls: [] })),
+    ])
+    setDetails({ recipients: recipients || [], answers: answers || [], calls: report?.calls || [] })
+  }
+
+  const CALL_STATUS: Record<string, string> = { answered: 'ענה', noAnswer: 'לא ענה', busy: 'תפוס', failed: 'נכשל' }
+  const detailRows: { phone: string; name: string | null; resident_id: string | null; answer: string; answeredAt: string; call: string }[] = (details?.recipients || []).map((r: any) => {
+    const ans = [...(details?.answers || [])].reverse().find((a) => a.phone === r.phone)
+    const call = (details?.calls || []).find((c) => digitsOf(c.phone || '') === r.phone)
+    return { ...r, answer: ans?.label || '', answeredAt: ans?.answered_at || '', call: call ? (CALL_STATUS[call.status] || call.status) : '' }
+  })
+  const answerCounts = detailRows.reduce((m, r) => { const k = r.answer || 'לא הקיש'; m[k] = (m[k] || 0) + 1; return m }, {} as Record<string, number>)
+
+  async function exportExcel() {
+    const c = campaigns.find((x) => x.id === openId)
+    if (!c || !detailRows.length) return
+    const XLSX = await import('xlsx')
+    const ws = XLSX.utils.json_to_sheet(detailRows.map((r) => ({ 'שם': r.name || '', 'טלפון': r.phone, 'מצב שיחה': r.call, 'תשובה': r.answer || 'לא הקיש', 'מתי ענה': r.answeredAt ? new Date(r.answeredAt).toLocaleString('he-IL') : '' })))
+    const wb = XLSX.utils.book_new()
+    wb.Workbook = { Views: [{ RTL: true }] }
+    XLSX.utils.book_append_sheet(wb, ws, 'תשובות')
+    XLSX.writeFile(wb, `תשובות - ${c.title.replace(/[\\/:*?"<>|]/g, '-')}.xlsx`)
+  }
+
+  if (loading) return <div className="flex justify-center py-24"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
+
+  return (
+    <div className="space-y-6 max-w-5xl">
+      <div>
+        <h1 className="text-3xl font-bold text-gray-900">הודעה קולית לקבוצה</h1>
+        <p className="text-gray-500 mt-1">בוחרים נמענים, כותבים או מקליטים הודעה, קובעים מה כל מקש עושה — ושולחים. מי שהקיש מה מופיע למטה.</p>
+      </div>
+
+      {/* 1. נמענים */}
+      <Card>
+        <CardHeader><CardTitle className="text-lg">1. למי לשלוח</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <MultiSelect label="מוצר" options={categories.map((c) => ({ value: c.id, label: c.name }))} selected={categoryIds} onChange={setCategoryIds} emptyLabel="כל המוצרים" pluralLabel="מוצרים" clearLabel="כל המוצרים" />
+            <MultiSelect label="עיר" options={cities.map((c) => ({ value: c.id, label: c.name }))} selected={cityIds} onChange={setCityIds} emptyLabel="כל הערים" pluralLabel="ערים" clearLabel="כל הערים" />
+            <MultiSelect label="סטטוס" options={STATUS_ORDER.filter((s) => s !== 'cancelled').map((s) => ({ value: s, label: STATUS_LABELS[s] }))} selected={statuses} onChange={setStatuses} emptyLabel="כל הסטטוסים" pluralLabel="סטטוסים" clearLabel="כל הסטטוסים" />
+          </div>
+          <label className="text-sm flex items-center gap-2"><input type="checkbox" checked={includePhone2} onChange={(e) => setIncludePhone2(e.target.checked)} />לשלוח גם לטלפון הנוסף</label>
+
+          {filtered.length > 0 ? (
+            <div className="border rounded-lg max-h-72 overflow-y-auto">
+              <div className="flex items-center justify-between px-3 py-2 bg-gray-50 text-sm sticky top-0">
+                <span>{selected.length} מתוך {filtered.length} מסומנים</span>
+                <span className="flex gap-3">
+                  <button className="text-blue-600 hover:underline" onClick={() => setUnchecked(new Set())}>סמן הכל</button>
+                  <button className="text-blue-600 hover:underline" onClick={() => setUnchecked(new Set(filtered.map((r) => r.phone)))}>נקה הכל</button>
+                </span>
+              </div>
+              {filtered.map((r) => (
+                <label key={r.phone} className="flex items-center gap-3 px-3 py-1.5 border-t text-sm hover:bg-gray-50">
+                  <input type="checkbox" checked={!unchecked.has(r.phone)} onChange={() => setUnchecked((prev) => { const n = new Set(prev); n.has(r.phone) ? n.delete(r.phone) : n.add(r.phone); return n })} />
+                  <span className="font-medium">{r.name}</span>
+                  <span className="text-gray-500" dir="ltr">{r.phone}</span>
+                  <span className="text-xs text-gray-400">{r.category} · {STATUS_LABELS[r.status] || r.status}</span>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500">בחרו מוצר, עיר או סטטוס כדי לראות את הלקוחות.</p>
+          )}
+
+          <div>
+            <p className="text-sm font-medium mb-1">מספרים נוספים (לא חובה)</p>
+            <textarea value={freeText} onChange={(e) => setFreeText(e.target.value)} rows={3} dir="rtl"
+              placeholder={'מספר בכל שורה. אפשר להוסיף שם אחרי פסיק, למשל:\n0501234567, משה כהן'}
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+            {freeRecipients.length > 0 && <p className="text-xs text-gray-500">{freeRecipients.length} מספרים נוספים</p>}
+          </div>
+          <p className="text-sm font-semibold">סה״כ נמענים: {allRecipients.length}{allRecipients.length > MAX_RECIPIENTS ? ` — יותר מדי (עד ${MAX_RECIPIENTS})` : ''}</p>
+        </CardContent>
+      </Card>
+
+      {/* 2. ההודעה */}
+      <Card>
+        <CardHeader><CardTitle className="text-lg">2. ההודעה</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div><p className="text-xs text-gray-500 mb-1">שם ההודעה (לזיהוי בדוחות)</p><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="למשל: רשתות מדידות 2.12 עפולה" /></div>
+          <div className="flex gap-2">
+            <Button variant={mode === 'text' ? 'default' : 'outline'} size="sm" onClick={() => setMode('text')}>טקסט שהמערכת מקריאה</Button>
+            <Button variant={mode === 'audio' ? 'default' : 'outline'} size="sm" onClick={() => setMode('audio')}>הקלטה</Button>
+          </div>
+          {mode === 'text' ? (
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6}
+              placeholder={'שלום, מדברים מקבוצת הכל. מחר מגיע בעל מקצוע לביצוע מדידות לרשתות.\nאם אתם מעוניינים ויום זה מתאים לכם, אנא הקישו 1.\nאם אתם מעוניינים אך אינכם יכולים מחר ותרצו להצטרף לקבוצה הבאה, אנא הקישו 2.\nאם אינכם מעוניינים כלל, אנא הקישו 3.'}
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {!recording ? (
+                  <Button variant="outline" size="sm" onClick={startRecording}><Mic className="h-4 w-4 ml-1" />הקלטה מהמיקרופון</Button>
+                ) : (
+                  <Button variant="destructive" size="sm" onClick={stopRecording}><Square className="h-4 w-4 ml-1" />עצור הקלטה</Button>
+                )}
+                <label className="text-sm text-blue-600 hover:underline cursor-pointer">
+                  או צירוף קובץ הקלטה (WAV / MP3)
+                  <input type="file" accept="audio/*" className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+                </label>
+              </div>
+              {recording && <p className="text-sm text-red-600">● מקליטים... דברו ואז לחצו "עצור הקלטה"</p>}
+              {audio && (
+                <div className="flex items-center gap-3">
+                  <audio controls src={audio.url} />
+                  <span className="text-xs text-gray-500">{audio.seconds} שניות</span>
+                  <button className="text-gray-400 hover:text-red-600" title="מחק הקלטה" onClick={() => setAudio(null)}><Trash2 className="h-4 w-4" /></button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <p className="text-sm font-medium mb-2">מה כל מקש עושה</p>
+            <div className="space-y-2">
+              {['1', '2', '3', '4', '5', '6', '7', '8'].map((d) => {
+                const k = keys[d]
+                return (
+                  <div key={d} className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="w-7 h-7 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center font-bold">{d}</span>
+                    <select value={k?.action || 'none'} onChange={(e) => setKey(d, { action: e.target.value as KeyAction })} className="h-9 rounded-md border border-gray-200 bg-white px-2">
+                      {(Object.keys(KEY_ACTION_LABELS) as KeyAction[]).map((a) => <option key={a} value={a}>{KEY_ACTION_LABELS[a]}</option>)}
+                    </select>
+                    {k?.action === 'answer' && (
+                      <Input value={k.label || ''} onChange={(e) => setKey(d, { label: e.target.value })} placeholder="מה התשובה, למשל: מאשר" className="w-56 h-9" />
+                    )}
+                    {(k?.action === 'answer' || k?.action === 'secretary') && (
+                      <Input value={k.reply || ''} onChange={(e) => setKey(d, { reply: e.target.value })} placeholder={k.action === 'answer' ? 'מה הלקוח ישמע אחרי ההקשה (לא חובה)' : 'מה ישמע לפני ההעברה (לא חובה)'} className="flex-1 min-w-[200px] h-9" />
+                    )}
+                  </div>
+                )
+              })}
+              <p className="text-xs text-gray-500">מקש 9 שמור במרכזיה ל"הסר אותי מהרשימה". אחרי הקשה על תשובה הלקוח שומע "תודה, תשובתך נרשמה" (או מה שכתבתם) והשיחה מסתיימת.</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-sm">
+            <span>ניסיונות חיוג למי שלא ענה:</span>
+            <select value={dialRetries} onChange={(e) => setDialRetries(Number(e.target.value))} className="h-9 rounded-md border border-gray-200 bg-white px-2">
+              {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+            <span className="text-xs text-gray-500">(20 דקות בין ניסיון לניסיון, רק בין 8:00 ל-23:00)</span>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 3. שליחה */}
+      <Card>
+        <CardHeader><CardTitle className="text-lg">3. בדיקה ושליחה</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="הטלפון שלכם לבדיקה" className="w-48 h-9" dir="ltr" />
+            <Button variant="outline" onClick={() => submit('test')} disabled={!!busy}>{busy === 'test' ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneCall className="h-4 w-4 ml-1" />}שיחת בדיקה</Button>
+            <Button variant="outline" onClick={() => submit('demo')} disabled={!!busy}>{busy === 'demo' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Calculator className="h-4 w-4 ml-1" />}בדיקת מחיר (בלי לשלוח)</Button>
+            <Button onClick={() => submit('send')} disabled={!!busy || !allRecipients.length || allRecipients.length > MAX_RECIPIENTS} className="bg-green-600 hover:bg-green-700">
+              {busy === 'send' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4 ml-1" />}שלח ל-{allRecipients.length} נמענים
+            </Button>
+          </div>
+          {msg && <p className={`text-sm ${msg.type === 'ok' ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</p>}
+        </CardContent>
+      </Card>
+
+      {/* היסטוריה ותוצאות */}
+      <Card>
+        <CardHeader><CardTitle className="text-lg">הודעות שנשלחו ותשובות</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          {campaigns.length === 0 ? <p className="text-sm text-gray-500">עוד לא נשלחו הודעות מכאן.</p> : (
+            <ul className="divide-y">
+              {campaigns.map((c) => (
+                <li key={c.id}>
+                  <button onClick={() => openId === c.id ? setOpenId(null) : openCampaign(c.id)} className="w-full text-right py-2 hover:bg-gray-50 px-1 rounded flex items-center justify-between gap-2">
+                    <span>
+                      <span className="font-medium">{c.title}</span>
+                      {c.is_test && <span className="text-xs text-gray-500 mr-2">(בדיקה)</span>}
+                      {c.status === 'failed' && <span className="text-xs text-red-600 mr-2">נכשל: {c.error}</span>}
+                    </span>
+                    <span className="text-xs text-gray-500">{formatStatusDate(c.created_at)} · {c.recipients_count} נמענים{c.created_by_name ? ` · ${c.created_by_name}` : ''}</span>
+                  </button>
+                  {openId === c.id && (
+                    <div className="pb-3">
+                      {!details ? <Loader2 className="h-5 w-5 animate-spin text-blue-600" /> : (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            {Object.entries(answerCounts).map(([k, n]) => <span key={k} className="rounded-full bg-gray-100 px-2 py-0.5">{k}: <b>{n}</b></span>)}
+                            <Button variant="outline" size="sm" onClick={exportExcel}><FileSpreadsheet className="h-4 w-4 ml-1" />אקסל</Button>
+                          </div>
+                          <table className="w-full text-sm">
+                            <thead className="bg-gray-50 text-gray-600"><tr><th className="text-right p-2">שם</th><th className="text-right p-2">טלפון</th><th className="text-right p-2">מצב שיחה</th><th className="text-right p-2">תשובה</th><th className="text-right p-2">מתי</th></tr></thead>
+                            <tbody>{detailRows.map((r) => (
+                              <tr key={r.phone} className="border-b">
+                                <td className="p-2">{r.resident_id ? <Link href={`/residents/${r.resident_id}`} className="hover:text-blue-600">{r.name}</Link> : (r.name || '—')}</td>
+                                <td className="p-2" dir="ltr">{r.phone}</td>
+                                <td className="p-2">{r.call || '—'}</td>
+                                <td className={`p-2 font-medium ${r.answer ? 'text-blue-700' : 'text-gray-400'}`}>{r.answer || 'לא הקיש'}</td>
+                                <td className="p-2 text-xs text-gray-500">{r.answeredAt ? new Date(r.answeredAt).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</td>
+                              </tr>
+                            ))}</tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

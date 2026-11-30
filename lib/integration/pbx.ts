@@ -153,3 +153,45 @@ export async function readCampaigns(fromDate: string, toDate: string) {
 export async function readCampaignReport(campaignId: string) {
   return readCampaignApi({ action: 'campaignReport', campaignId: Number(campaignId) })
 }
+
+// ---------- שליחת הודעה קולית לקבוצה (קמפיין) ----------
+// טקסט מוקרא (audioText) או הקלטה (WAV, multipart). keysAction-N לפי ההגדרה. demo=true — רק בדיקת מחיר בלי חיוג.
+export async function runCampaign(opts: {
+  phones: string[]
+  title: string
+  text?: string
+  wav?: Blob
+  keysAction: Record<string, string>
+  dialRetries: number
+  demo?: boolean
+}) {
+  const common: Record<string, string> = {
+    action: 'campaignRun',
+    apiKey: apiKey(),
+    title: opts.title.slice(0, 50),
+    dialRetries: String(Math.min(5, Math.max(0, opts.dialRetries))),
+    betweenRetries: '20',
+    reasonableHours: 'yes',
+    ...(opts.demo ? { demo: 'yes' } : {}),
+  }
+  for (const [d, v] of Object.entries(opts.keysAction)) common[`keysAction-${d}`] = v
+  let res: Response
+  if (opts.wav) {
+    const fd = new FormData()
+    for (const [k, v] of Object.entries(common)) fd.append(k, v)
+    fd.append('phones', opts.phones.join(','))
+    fd.append('audioFile', opts.wav, 'message.wav')
+    res = await fetch(baseUrl('campaignApi.php'), { method: 'POST', headers: { 'X-Api-Key': apiKey() }, body: fd, signal: AbortSignal.timeout(60000) })
+  } else {
+    res = await fetch(baseUrl('campaignApi.php'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey() },
+      body: JSON.stringify({ ...common, phones: opts.phones, audioText: opts.text || '' }),
+      signal: AbortSignal.timeout(30000),
+    })
+  }
+  const json = (await res.json().catch(() => null)) as PbxResponse | null
+  if (!json) throw new Error(`המרכזיה החזירה תשובה לא קריאית (HTTP ${res.status})`)
+  if (String(json.status).toLowerCase() !== 'ok') throw new Error(`${json.note || 'שגיאה מהמרכזיה'} (קוד ${json.errorCode ?? '?'})`)
+  return json as PbxResponse & { campaignId?: string | number; phones?: number; errorPhones?: number; blockedPhones?: number; billing?: string; accountSum?: string; fileLong?: number }
+}

@@ -24,6 +24,7 @@ import {
   Wallet,
   StickyNote,
   MoreVertical,
+  Megaphone,
   Phone,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
@@ -43,6 +44,7 @@ const navItems = [
 ]
 // בתוך ⋮ (שלוש נקודות) — הגדרות ומסכים שלא משתמשים בהם כל יום
 const moreItems = [
+  { href: '/voice-send', label: 'הודעה קולית לקבוצה', icon: Megaphone },
   { href: '/suppliers', label: 'ספקים', icon: Truck },
   { href: '/categories', label: 'קטגוריות', icon: Package },
   { href: '/cities', label: 'ערים ופרויקטים', icon: Building2 },

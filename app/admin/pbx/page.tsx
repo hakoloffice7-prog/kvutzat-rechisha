@@ -35,7 +35,6 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'inbound', label: 'שיחות נכנסות' },
   { key: 'outbound', label: 'שיחות יוצאות' },
   { key: 'campaigns', label: 'צינתוקים והודעות קוליות' },
-  { key: 'numbers', label: 'מספרים' },
 ]
 const CALL_STATUS: Record<string, string> = {
   answered: 'ענה', ANSWER: 'ענה', noAnswer: 'לא ענה', NOANSWER: 'לא ענה', 'NO ANSWER': 'לא ענה',
