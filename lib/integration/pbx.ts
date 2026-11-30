@@ -66,3 +66,39 @@ export async function sendVoiceMessage(phone: string, text: string, ref: string)
   })
   return { campaignId: json.campaignId as string | undefined }
 }
+
+// ---------- קריאה בלבד: מבנה השלוחות של המרכזיה (למסך "מבנה המרכזיה") ----------
+// foldersList / folderSettings מחזירים JSON בלי שדה status, לכן לא דרך call()
+async function readIvr(body: Record<string, unknown>): Promise<any> {
+  const res = await fetch(baseUrl('ivrFilesApi.php'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey() },
+    body: JSON.stringify({ ...body, apiKey: apiKey() }),
+    signal: AbortSignal.timeout(20000),
+  })
+  const json = await res.json().catch(() => null)
+  if (!json) throw new Error(`המרכזיה החזירה תשובה לא קריאית (HTTP ${res.status})`)
+  if (String(json.status || '').toUpperCase() === 'ERROR') throw new Error(`${json.note || 'שגיאה מהמרכזיה'} (קוד ${json.errorCode ?? '?'})`)
+  return json
+}
+
+type PbxNode = { id: string; name?: string; extension?: string; type?: string; children?: Record<string, PbxNode>; settings?: unknown }
+
+// כל העץ + ההגדרות של כל שלוחה (בלי סיסמאות/אבטחה)
+export async function readExtensionTree() {
+  const tree = (await readIvr({ action: 'foldersList' })) as Record<string, PbxNode>
+  const nodes: PbxNode[] = []
+  const walk = (m?: Record<string, PbxNode>) => { for (const n of Object.values(m || {})) { if (n && typeof n === 'object' && n.id) { nodes.push(n); walk(n.children) } } }
+  walk(tree)
+  for (let i = 0; i < nodes.length; i += 5) {
+    await Promise.all(nodes.slice(i, i + 5).map(async (n) => {
+      try {
+        const s = await readIvr({ action: 'folderSettings', extensionId: n.id })
+        n.settings = s?.settings ?? null
+      } catch (e: any) {
+        n.settings = { error: e?.message || 'failed' }
+      }
+    }))
+  }
+  return tree
+}

@@ -24,6 +24,7 @@ import {
   Wallet,
   StickyNote,
   MoreVertical,
+  Phone,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
@@ -52,6 +53,7 @@ const adminMoreItems = [
   { href: '/money', label: 'כסף ונציגים', icon: Wallet },
   { href: '/representatives', label: 'נציגים', icon: UserCircle },
   { href: '/admin/users', label: 'ניהול משתמשים', icon: ShieldCheck },
+  { href: '/admin/pbx', label: 'מבנה המרכזיה', icon: Phone },
 ]
 
 export default function Sidebar({ role, name }: { role: Role; name: string | null }) {
