@@ -96,11 +96,45 @@ export async function readExtensionTree() {
     await Promise.all(nodes.slice(i, i + 5).map(async (n) => {
       try {
         const s = await readIvr({ action: 'folderSettings', extensionId: n.id })
-        n.settings = s?.settings ?? null
+        const st = s?.settings
+        // בלי סיסמאות / קודי כניסה
+        n.settings = st && typeof st === 'object'
+          ? Object.fromEntries(Object.entries(st).filter(([k]) => !/pass|pin|password|secret|token/i.test(k)))
+          : st ?? null
       } catch (e: any) {
         n.settings = { error: e?.message || 'failed' }
       }
     }))
   }
   return tree
+}
+
+// ---------- קריאה בלבד: מספרים, היסטוריית שיחות, קמפיינים ----------
+export async function readNumbers() {
+  return readIvr({ action: 'numbersList' })
+}
+export async function readCallHistory(from: string, to: string) {
+  return readIvr({ action: 'callHistory', from, to, limit: '100' })
+}
+export async function readOutboundCalls(from: string, to: string) {
+  return readIvr({ action: 'outboundCalls', from, to, limit: '100' })
+}
+async function readCampaignApi(body: Record<string, unknown>): Promise<any> {
+  const res = await fetch(baseUrl('campaignApi.php'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Api-Key': apiKey() },
+    body: JSON.stringify({ ...body, apiKey: apiKey() }),
+    signal: AbortSignal.timeout(20000),
+    cache: 'no-store',
+  })
+  const json = await res.json().catch(() => null)
+  if (json == null) throw new Error(`המרכזיה החזירה תשובה לא קריאית (HTTP ${res.status})`)
+  if (!Array.isArray(json) && String(json.status || '').toUpperCase() === 'ERROR') throw new Error(`${json.note || 'שגיאה מהמרכזיה'} (קוד ${json.errorCode ?? '?'})`)
+  return json
+}
+export async function readCampaigns(fromDate: string, toDate: string) {
+  return readCampaignApi({ action: 'campaignsHistory', fromDate, toDate })
+}
+export async function readCampaignReport(campaignId: string) {
+  return readCampaignApi({ action: 'campaignReport', campaignId: Number(campaignId) })
 }

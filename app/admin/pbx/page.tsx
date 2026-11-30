@@ -29,48 +29,189 @@ function NodeRow({ node, depth }: { node: PbxNode; depth: number }) {
   )
 }
 
+type Tab = 'tree' | 'numbers' | 'inbound' | 'outbound' | 'campaigns'
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'tree', label: 'מבנה השלוחות' },
+  { key: 'numbers', label: 'מספרים' },
+  { key: 'inbound', label: 'שיחות נכנסות' },
+  { key: 'outbound', label: 'שיחות יוצאות' },
+  { key: 'campaigns', label: 'צינתוקים והודעות קוליות' },
+]
+const CALL_STATUS: Record<string, string> = {
+  answered: 'ענה', ANSWER: 'ענה', noAnswer: 'לא ענה', NOANSWER: 'לא ענה', 'NO ANSWER': 'לא ענה',
+  busy: 'תפוס', BUSY: 'תפוס', failed: 'נכשל', FAILED: 'נכשל', CONGESTION: 'עומס ברשת', CANCEL: 'בוטל', rejected: 'דחה', CHANUNAVAIL: 'לא זמין',
+}
+const CAMPAIGN_STATUS: Record<string, string> = { active: 'פעיל', hold: 'מושהה', ended: 'הסתיים', stoped: 'נעצר' }
+const dayKey = (d: Date) => d.toLocaleDateString('en-CA')
+const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return dayKey(d) }
+const unixTime = (t: number) => t ? new Date(t * 1000).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+const secs = (n: number) => n ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : '0:00'
+const th = 'text-right p-2 font-medium'
+const td = 'p-2'
+
 export default function PbxPage() {
   const isAdmin = useIsAdmin()
+  const [tab, setTab] = useState<Tab>('tree')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [tree, setTree] = useState<Record<string, PbxNode> | null>(null)
+  const [data, setData] = useState<any>(null)
+  const [from, setFrom] = useState(daysAgo(3))
+  const [to, setTo] = useState(dayKey(new Date()))
+  const [report, setReport] = useState<{ id: string; title: string; data: any } | null>(null)
 
-  async function load() {
+  async function fetchJson(url: string) {
+    const res = await fetch(url)
+    const json = await res.json()
+    if (!res.ok) throw new Error(json.error || 'שגיאה')
+    return json
+  }
+
+  async function load(t: Tab = tab) {
     setLoading(true)
     setError('')
+    setReport(null)
     try {
-      const res = await fetch('/api/pbx/tree')
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'שגיאה')
-      setTree(json.tree)
+      if (t === 'tree') setTree((await fetchJson('/api/pbx/tree')).tree)
+      else setData((await fetchJson(`/api/pbx/read?kind=${t}&from=${from}&to=${to}`)).data)
     } catch (e: any) {
       setError(e?.message || 'שגיאה בקריאה מהמרכזיה')
     }
     setLoading(false)
   }
-  useEffect(() => { if (isAdmin) load() }, [isAdmin])
+  async function openReport(c: any) {
+    setLoading(true)
+    setError('')
+    try {
+      setReport({ id: String(c.id), title: c.title || `קמפיין ${c.id}`, data: (await fetchJson(`/api/pbx/read?kind=campaignReport&id=${c.id}`)).data })
+    } catch (e: any) {
+      setError(e?.message || 'שגיאה בקריאת הדוח')
+    }
+    setLoading(false)
+  }
+  function switchTab(t: Tab) {
+    setTab(t)
+    setData(null)
+    if (t === 'campaigns') setFrom(daysAgo(30))
+    else if (t === 'inbound' || t === 'outbound') setFrom(daysAgo(3))
+  }
+  useEffect(() => { if (isAdmin) load(tab) }, [isAdmin, tab])
 
   if (!isAdmin) return <p className="text-gray-500">המסך הזה זמין למנהלים בלבד.</p>
+
+  const rows: any[] = tab === 'campaigns' ? (Array.isArray(data) ? data : []) : (data?.calls || data?.numbers || [])
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">מבנה המרכזיה</h1>
-          <p className="text-gray-500 mt-1">כל השלוחות והתפריטים בטכנוליין — לצפייה בלבד, לא משנה כלום במרכזיה</p>
+          <p className="text-gray-500 mt-1">המרכזיה בטכנוליין — לצפייה בלבד, לא משנה כלום במרכזיה</p>
         </div>
-        <Button variant="outline" onClick={load} disabled={loading}>
+        <Button variant="outline" onClick={() => load()} disabled={loading}>
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4 ml-1" />} רענן
         </Button>
       </div>
+
+      <div className="flex flex-wrap gap-1 border-b">
+        {TABS.map((t) => (
+          <button key={t.key} onClick={() => switchTab(t.key)}
+            className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === t.key ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {(tab === 'inbound' || tab === 'outbound' || tab === 'campaigns') && (
+        <div className="flex flex-wrap items-end gap-2 text-sm">
+          <label className="text-xs text-gray-500">מתאריך<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="block border rounded-md px-2 py-1.5" dir="ltr" /></label>
+          <label className="text-xs text-gray-500">עד תאריך<input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="block border rounded-md px-2 py-1.5" dir="ltr" /></label>
+          <Button size="sm" onClick={() => load()} disabled={loading}>הצג</Button>
+          {tab !== 'campaigns' && <span className="text-xs text-gray-400">עד 100 שיחות, טווח של עד 62 ימים</span>}
+        </div>
+      )}
+
       <Card>
-        <CardContent className="p-4">
-          {loading && !tree ? (
+        <CardContent className="p-4 overflow-x-auto">
+          {loading && !tree && !data && !report ? (
             <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
           ) : error ? (
             <p className="text-red-600">{error}</p>
-          ) : tree ? (
-            Object.values(tree).map((n) => <NodeRow key={n.id} node={n} depth={0} />)
-          ) : null}
+          ) : tab === 'tree' ? (
+            tree ? Object.values(tree).map((n) => <NodeRow key={n.id} node={n} depth={0} />) : null
+          ) : report ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold">{report.title}</h2>
+                <Button variant="outline" size="sm" onClick={() => setReport(null)}>חזרה לרשימה</Button>
+              </div>
+              <p className="text-sm text-gray-600">
+                נמענים: {report.data?.campaign?.recipients} · ענו: {report.data?.campaign?.answeredCalls} · עלות: {report.data?.campaign?.billing}
+              </p>
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-gray-600"><tr><th className={th}>טלפון</th><th className={th}>שם</th><th className={th}>מצב</th><th className={th}>הקיש</th><th className={th}>משך</th><th className={th}>ניסיונות</th><th className={th}>שעה</th><th className={th}>סיבת ניתוק</th></tr></thead>
+                <tbody>
+                  {(report.data?.calls || []).map((c: any, i: number) => (
+                    <tr key={i} className="border-b">
+                      <td className={td} dir="ltr">{c.phone}</td><td className={td}>{c.name}</td>
+                      <td className={td}>{CALL_STATUS[c.status] || c.status}</td>
+                      <td className={`${td} font-semibold`}>{c.digits || '—'}</td>
+                      <td className={td}>{c.duration}</td><td className={td}>{c.retries}</td><td className={td}>{c.lastCall}</td><td className={`${td} text-xs text-gray-500`}>{c.q850Text}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : rows.length === 0 ? (
+            <p className="text-gray-500 text-center py-8">{data ? 'אין נתונים בטווח הזה' : ''}</p>
+          ) : tab === 'numbers' ? (
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-600"><tr><th className={th}>מספר</th><th className={th}>ראשי</th><th className={th}>תווית</th><th className={th}>לאן מגיע</th></tr></thead>
+              <tbody>{rows.map((n: any) => (
+                <tr key={n.number} className="border-b">
+                  <td className={td} dir="ltr">{n.number}</td><td className={td}>{n.isPrimary ? '✓' : ''}</td><td className={td}>{n.label}</td>
+                  <td className={td}>{n.routesTo === 'root' ? 'תפריט ראשי' : n.routesTo === 'extension' ? `${n.extName} (${n.path})` : 'יעד חסר — נכנס לתפריט הראשי'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          ) : tab === 'inbound' ? (
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-600"><tr><th className={th}>מתי</th><th className={th}>מי התקשר</th><th className={th}>משך</th><th className={th}>נכנס ל</th><th className={th}>הגיע עד</th><th className={th}>מי ענה</th><th className={th}>הקלטה</th></tr></thead>
+              <tbody>{rows.map((c: any) => (
+                <tr key={c.callId} className="border-b">
+                  <td className={td}>{unixTime(c.start)}</td><td className={td} dir="ltr">{c.phone || 'חסוי'}</td><td className={td}>{secs(c.seconds)}</td>
+                  <td className={td}>{c.entryName}</td><td className={td}>{c.lastName}</td>
+                  <td className={td}>{(c.recordings || []).map((r: any) => r.answerPhone).filter(Boolean).join(', ') || '—'}</td>
+                  <td className={td}>{(c.recordings || []).map((r: any) => <a key={r.recId} href={r.recUrl} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline ml-2">▶ האזנה</a>)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          ) : tab === 'outbound' ? (
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-600"><tr><th className={th}>מתי</th><th className={th}>מקור</th><th className={th}>חויג אל</th><th className={th}>מצב</th><th className={th}>צלצול</th><th className={th}>שיחה</th><th className={th}>הקלטה</th></tr></thead>
+              <tbody>{rows.map((c: any, i: number) => (
+                <tr key={`${c.callId}-${i}`} className="border-b">
+                  <td className={td}>{unixTime(c.time)}</td><td className={td}>{c.source === 'campaign' ? 'קמפיין' : `שלוחה ${c.extension || ''}`}</td>
+                  <td className={td} dir="ltr">{c.target}{c.targetName ? ` (${c.targetName})` : ''}</td>
+                  <td className={td}>{c.answered ? 'ענה' : (CALL_STATUS[c.status] || c.status)}</td>
+                  <td className={td}>{c.ringSeconds}ש׳</td><td className={td}>{secs(c.talkSeconds)}</td>
+                  <td className={td}>{(c.recordings || []).map((r: any) => <a key={r.recId} href={r.recUrl} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline ml-2">▶ האזנה</a>)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-600"><tr><th className={th}>כותרת</th><th className={th}>מצב</th><th className={th}>התחיל</th><th className={th}>נמענים</th><th className={th}>חויגו</th><th className={th}>ענו</th><th className={th}>ממתינים לניסיון חוזר</th><th className={th}>עלות</th><th className={th}></th></tr></thead>
+              <tbody>{rows.map((c: any) => (
+                <tr key={c.id} className="border-b hover:bg-gray-50">
+                  <td className={td}>{c.title}</td><td className={td}>{CAMPAIGN_STATUS[c.active] || c.active}</td><td className={td}>{c.start_time}</td>
+                  <td className={td}>{c.total_phones}</td><td className={td}>{c.total_sent}</td><td className={td}>{c.answerd_calls}</td><td className={td}>{c.retries_list}</td>
+                  <td className={td}>{c.billing}</td>
+                  <td className={td}><button onClick={() => openReport(c)} className="text-blue-600 hover:underline">דוח מלא</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          )}
         </CardContent>
       </Card>
     </div>
