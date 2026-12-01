@@ -494,7 +494,7 @@ export default function OrdersPage() {
                           {notes.length > 0 ? (
                             showAllNotes ? (
                               <ul className="space-y-0.5 text-xs">
-                                {notes.map((n, i) => <li key={i}>{n}</li>)}
+                                {[...notes].reverse().map((n, i) => <li key={i}>{n}</li>)}
                               </ul>
                             ) : (
                               <div className="inline">

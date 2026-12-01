@@ -43,7 +43,7 @@ export function NotesSection({
     else setError('שמירת התזכורת נכשלה')
   }
 
-  const lines = (notes || '').split('\n').map((line, index) => ({ line, index })).filter((l) => l.line.trim())
+  const lines = (notes || '').split('\n').map((line, index) => ({ line, index })).filter((l) => l.line.trim()).reverse() // החדשות למעלה
 
   async function handleAdd() {
     const value = text.trim()
