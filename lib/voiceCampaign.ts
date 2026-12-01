@@ -32,3 +32,22 @@ export const SECRETARY_REPLY = 'מעבירים אותך למזכירות, נא �
 // הנתב "לכולם" (שלוחה 1 — מזכירות) במרכזיה
 export const SECRETARY_ROUTER_ID = '1'
 export const MAX_RECIPIENTS = 500
+
+// שדות אישיים בנוסח ההודעה — כל נמען שומע את הפרטים שלו
+export const PERSONAL_VARS: { name: string; description: string }[] = [
+  { name: 'שם', description: 'שם הלקוח' },
+  { name: 'מספר_הזמנה', description: 'מספר ההזמנה' },
+  { name: 'מוצר', description: 'המוצר שהזמין' },
+  { name: 'כתובת', description: 'הכתובת' },
+]
+export type PersonalVars = Partial<Record<string, string>>
+export function hasPersonalVars(text: string) {
+  return PERSONAL_VARS.some((v) => text.includes(`{${v.name}}`))
+}
+export function renderPersonal(text: string, vars: PersonalVars) {
+  return text
+    .replace(/\{([^{}]+)\}/g, (_, n: string) => vars[n.trim()] ?? '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([.,!?])/g, '$1')
+    .trim()
+}

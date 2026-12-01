@@ -10,13 +10,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Loader2, Mic, Square, Send, PhoneCall, Calculator, FileSpreadsheet, Trash2 } from 'lucide-react'
 import { MultiSelect } from '@/components/MultiSelect'
-import { STATUS_LABELS, STATUS_ORDER, formatStatusDate } from '@/lib/utils'
-import { KEY_ACTION_LABELS, MAX_RECIPIENTS, ROUTE_TARGETS, type KeyAction, type KeysMap } from '@/lib/voiceCampaign'
+import { STATUS_LABELS, STATUS_ORDER, formatStatusDate, fullAddress } from '@/lib/utils'
+import { KEY_ACTION_LABELS, MAX_RECIPIENTS, ROUTE_TARGETS, PERSONAL_VARS, hasPersonalVars, renderPersonal, type KeyAction, type KeysMap } from '@/lib/voiceCampaign'
 
 type Option = { id: string; name: string }
 type OrderRow = {
-  id: string; status: string; category_id: string | null
-  residents: { id: string; name: string; phone: string | null; phone2: string | null; projects: { city_id: string } | null } | null
+  id: string; order_number: number | null; status: string; category_id: string | null
+  residents: { id: string; name: string; phone: string | null; phone2: string | null; address: string | null; floor: string | null; apartment: string | null; projects: { city_id: string } | null } | null
 }
 type Campaign = { id: string; title: string; message: string; keys: KeysMap; is_test: boolean; recipients_count: number; status: string; error: string | null; created_by_name: string | null; created_at: string }
 
@@ -73,6 +73,15 @@ export default function VoiceSendPage() {
   const [audio, setAudio] = useState<{ wav: Blob; seconds: number; url: string } | null>(null)
   const [recording, setRecording] = useState(false)
   const recorderRef = useRef<MediaRecorder | null>(null)
+  const textRef = useRef<HTMLTextAreaElement>(null)
+  function insertVar(name: string) {
+    const el = textRef.current
+    const token = `{${name}}`
+    const start = el?.selectionStart ?? text.length
+    const end = el?.selectionEnd ?? text.length
+    setText(text.slice(0, start) + token + text.slice(end))
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + token.length, start + token.length) })
+  }
   const [keys, setKeys] = useState<KeysMap>(DEFAULT_KEYS)
   const [dialRetries, setDialRetries] = useState(3)
   const [testPhone, setTestPhone] = useState('')
@@ -95,7 +104,7 @@ export default function VoiceSendPage() {
       const [{ data: c }, { data: cats }, { data: ords }] = await Promise.all([
         supabase.from('cities').select('id, name').order('name'),
         supabase.from('categories').select('id, name').order('name'),
-        supabase.from('orders').select('id, status, category_id, residents(id, name, phone, phone2, projects(city_id))').neq('status', 'cancelled'),
+        supabase.from('orders').select('id, order_number, status, category_id, residents(id, name, phone, phone2, address, floor, apartment, projects(city_id))').neq('status', 'cancelled'),
       ])
       setCities(c || [])
       setCategories(cats || [])
@@ -108,7 +117,7 @@ export default function VoiceSendPage() {
   // רשימת הנמענים מהמערכת לפי הסינון (טלפון אחד = נמען אחד)
   const filtered = useMemo(() => {
     if (!cityIds.length && !categoryIds.length && !statuses.length) return []
-    const byPhone = new Map<string, { phone: string; name: string; residentId: string; orderId: string; category: string; status: string }>()
+    const byPhone = new Map<string, { phone: string; name: string; residentId: string; orderId: string; category: string; status: string; vars: Record<string, string> }>()
     const catName = new Map(categories.map((c) => [c.id, c.name]))
     for (const o of orders) {
       const r = o.residents
@@ -119,7 +128,9 @@ export default function VoiceSendPage() {
       for (const p of [r.phone, includePhone2 ? r.phone2 : null]) {
         const d = digitsOf(p || '')
         if (d.length < 9 || byPhone.has(d)) continue
-        byPhone.set(d, { phone: d, name: r.name, residentId: r.id, orderId: o.id, category: catName.get(o.category_id || '') || '', status: o.status })
+        const category = catName.get(o.category_id || '') || ''
+        byPhone.set(d, { phone: d, name: r.name, residentId: r.id, orderId: o.id, category, status: o.status,
+          vars: { 'שם': r.name, 'מספר_הזמנה': o.order_number ? String(o.order_number) : '', 'מוצר': category, 'כתובת': fullAddress(r) } })
       }
     }
     return Array.from(byPhone.values()).sort((a, b) => a.name.localeCompare(b.name, 'he'))
@@ -128,12 +139,13 @@ export default function VoiceSendPage() {
   // מספרים חופשיים: שורה לכל מספר, אפשר להוסיף שם אחרי פסיק
   const freeRecipients = useMemo(() => freeText.split('\n').map((line) => {
     const [p, ...rest] = line.split(/[,\t]/)
-    return { phone: digitsOf(p || ''), name: rest.join(' ').trim() || undefined }
+    const name = rest.join(' ').trim() || undefined
+    return { phone: digitsOf(p || ''), name, vars: { 'שם': name || '' } as Record<string, string> }
   }).filter((r) => r.phone.length >= 9), [freeText])
 
   const selected = filtered.filter((r) => !unchecked.has(r.phone))
   const allRecipients = [
-    ...selected.map((r) => ({ phone: r.phone, name: r.name, residentId: r.residentId, orderId: r.orderId })),
+    ...selected.map((r) => ({ phone: r.phone, name: r.name, residentId: r.residentId, orderId: r.orderId, vars: r.vars })),
     ...freeRecipients.filter((f) => !selected.some((s) => s.phone === f.phone)),
   ]
 
@@ -193,7 +205,7 @@ export default function VoiceSendPage() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'השליחה נכשלה')
       const skipped = (json.errorPhones || 0) + (json.blockedPhones || 0)
-      if (kind === 'demo') setMsg({ type: 'ok', text: `נבדק בלי לשלוח: ${json.phones} נמענים יקבלו את ההודעה${skipped ? ` (${skipped} מספרים לא תקינים או חסומים)` : ''}. עלות משוערת: ${json.billing} יחידות${json.fileLong ? ` · אורך ההודעה ${json.fileLong} שניות` : ''}.` })
+      if (kind === 'demo') setMsg({ type: 'ok', text: `נבדק בלי לשלוח: ${json.phones} נמענים יקבלו את ההודעה${skipped ? ` (${skipped} מספרים לא תקינים או חסומים)` : ''}. עלות ${json.personal ? 'משוערת (לפי הנמען הראשון)' : 'משוערת'}: ${json.billing} יחידות${json.fileLong ? ` · אורך ההודעה ${json.fileLong} שניות` : ''}.` })
       else if (kind === 'test') setMsg({ type: 'ok', text: 'שיחת הבדיקה יצאה. הטלפון יצלצל בעוד כמה שניות — אפשר לנסות את המקשים.' })
       else setMsg({ type: 'ok', text: `ההודעה נשלחה ל-${json.phones} נמענים${skipped ? ` (${skipped} לא נשלחו — מספר לא תקין או חסום)` : ''}. התשובות יופיעו למטה.` })
       if (kind !== 'demo') { loadCampaigns(); if (json.id) openCampaign(json.id) }
@@ -317,10 +329,18 @@ export default function VoiceSendPage() {
             <Button variant={mode === 'text' ? 'default' : 'outline'} size="sm" onClick={() => setMode('text')}>טקסט שהמערכת מקריאה</Button>
             <Button variant={mode === 'audio' ? 'default' : 'outline'} size="sm" onClick={() => setMode('audio')}>הקלטה</Button>
           </div>
+          {mode === 'text' && (
+            <div className="flex flex-wrap items-center gap-1 text-xs">
+              <span className="text-gray-500">הוספת פרט אישי לכל נמען:</span>
+              {PERSONAL_VARS.map((v) => (
+                <button key={v.name} type="button" onClick={() => insertVar(v.name)} className="rounded-full border border-blue-200 bg-blue-50 text-blue-700 px-2 py-0.5 hover:bg-blue-100">{v.description}</button>
+              ))}
+            </div>
+          )}
           {mode === 'text' ? (
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6}
               placeholder={'שלום, מדברים מקבוצת הכל. מחר מגיע בעל מקצוע לביצוע מדידות לרשתות.\nאם אתם מעוניינים ויום זה מתאים לכם, אנא הקישו 1.\nאם אתם מעוניינים אך אינכם יכולים מחר ותרצו להצטרף לקבוצה הבאה, אנא הקישו 2.\nאם אינכם מעוניינים כלל, אנא הקישו 3.'}
-              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" ref={textRef} />
           ) : (
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -345,6 +365,13 @@ export default function VoiceSendPage() {
             </div>
           )}
 
+          {mode === 'text' && hasPersonalVars(text) && (
+            <div className="rounded-md bg-blue-50 border border-blue-100 p-3 text-sm">
+              <p className="text-xs text-blue-800 mb-1">כך ישמע {allRecipients[0]?.name || 'הנמען הראשון'}:</p>
+              <p>{renderPersonal(text, (allRecipients[0] as any)?.vars || { 'שם': 'ישראל ישראלי', 'מספר_הזמנה': '1234', 'מוצר': 'רשתות', 'כתובת': 'רחוב הדוגמה 1' })}</p>
+              <p className="text-xs text-gray-500 mt-1">כל נמען יקבל הודעה עם הפרטים שלו. בטכנוליין זה יופיע כהודעה נפרדת לכל נמען.</p>
+            </div>
+          )}
           <div>
             <p className="text-sm font-medium mb-2">מה כל מקש עושה</p>
             <div className="space-y-2">
