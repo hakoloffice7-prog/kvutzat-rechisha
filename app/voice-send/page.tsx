@@ -8,7 +8,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Loader2, Mic, Square, Send, PhoneCall, Calculator, FileSpreadsheet, Trash2 } from 'lucide-react'
+import { Loader2, Mic, Square, Send, PhoneCall, Calculator, FileSpreadsheet, Trash2, Printer } from 'lucide-react'
 import { MultiSelect } from '@/components/MultiSelect'
 import { STATUS_LABELS, STATUS_ORDER, formatStatusDate, fullAddress } from '@/lib/utils'
 import { usePhoneNames } from '@/lib/usePhoneNames'
@@ -266,6 +266,29 @@ export default function VoiceSendPage() {
   const answerCounts = detailRows.reduce((m, r) => { const k = r.answer || (r.call.startsWith('ענה') ? 'הקשיב ולא הקיש' : 'לא הקיש'); m[k] = (m[k] || 0) + 1; return m }, {} as Record<string, number>)
   const callbackCount = detailRows.filter((r) => r.callback).length
 
+  // דוח מלא להדפסה / שמירה כ-PDF: פרטי ההודעה, סיכום התשובות וטבלת הנמענים
+  function printReport() {
+    const c = campaigns.find((x) => x.id === openId)
+    if (!c || !detailRows.length) return
+    const esc = (v: unknown) => String(v ?? '').replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch] as string))
+    const answerText = (r: typeof detailRows[number]) => r.answer || (r.call.startsWith('ענה') ? 'הקשיב ולא הקיש' : 'לא הקיש')
+    const keysText = Object.entries(c.keys || {}).map(([d, k]) => `${d} = ${k.label || KEY_ACTION_LABELS[k.action]}`).join(' · ')
+    const w = window.open('', '_blank')
+    if (!w) return
+    w.document.write(`<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><title>${esc(`דוח – ${c.title}`)}</title>
+<style>body{font-family:Arial,sans-serif;font-size:12px;margin:16px}h1{font-size:18px;margin:0 0 4px}.meta{color:#555;margin-bottom:8px}.box{border:1px solid #ddd;border-radius:6px;padding:8px;margin:8px 0;white-space:pre-wrap}.sum span{display:inline-block;background:#f3f4f6;border-radius:10px;padding:2px 8px;margin:2px}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:right}th{background:#f3f4f6}</style></head><body>
+<h1>דוח הודעה קולית – ${esc(c.title)}</h1>
+<div class="meta">נשלחה: ${esc(new Date(c.created_at).toLocaleString('he-IL'))}${c.created_by_name ? ` · על ידי ${esc(c.created_by_name)}` : ''} · ${c.recipients_count} נמענים</div>
+<div class="box"><b>נוסח ההודעה:</b><br>${esc(c.message)}</div>
+${keysText ? `<div class="meta"><b>מקשים:</b> ${esc(keysText)}</div>` : ''}
+<div class="sum"><b>סיכום:</b> ${Object.entries(answerCounts).map(([k, n]) => `<span>${esc(k)}: <b>${n}</b></span>`).join('')}${callbackCount ? `<span>חזרו והקישו בשיחה חוזרת: <b>${callbackCount}</b></span>` : ''}</div>
+<table><thead><tr><th>#</th><th>שם</th><th>טלפון</th><th>השיחה היוצאת</th><th>תשובה</th><th>מתי</th><th>שיחה חוזרת</th></tr></thead><tbody>
+${detailRows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name || '')}</td><td dir="ltr">${esc(r.phone)}</td><td>${esc(r.call)}</td><td>${esc(answerText(r))}${r.answers.length > 1 ? ` (קודם: ${esc(r.answers.slice(0, -1).map((a) => a.label).join(', '))})` : ''}</td><td>${r.answeredAt ? esc(new Date(r.answeredAt).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) + ' · ' + esc(r.answers[r.answers.length - 1].after) : ''}</td><td>${r.callback ? 'כן' : ''}</td></tr>`).join('')}
+</tbody></table>
+<script>window.onload=function(){setTimeout(function(){window.print()},300)}</script></body></html>`)
+    w.document.close()
+  }
+
   async function exportExcel() {
     const c = campaigns.find((x) => x.id === openId)
     if (!c || !detailRows.length) return
@@ -476,6 +499,7 @@ export default function VoiceSendPage() {
                             {Object.entries(answerCounts).map(([k, n]) => <span key={k} className="rounded-full bg-gray-100 px-2 py-0.5">{k}: <b>{n}</b></span>)}
                             {callbackCount > 0 && <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5">חזרו והקישו בשיחה חוזרת: <b>{callbackCount}</b></span>}
                             <Button variant="outline" size="sm" onClick={exportExcel}><FileSpreadsheet className="h-4 w-4 ml-1" />אקסל</Button>
+                            <Button variant="outline" size="sm" onClick={printReport}><Printer className="h-4 w-4 ml-1" />דוח PDF / הדפסה</Button>
                             <Button variant="outline" size="sm" onClick={() => openCampaign(c.id, true)}>רענן</Button>
                             <span className="text-xs text-gray-400">מתעדכן לבד כל 15 שניות</span>
                           </div>
