@@ -220,16 +220,23 @@ export default function VoiceSendPage() {
     setBusy('')
   }
 
-  async function openCampaign(id: string) {
+  async function openCampaign(id: string, keep = false) {
     setOpenId(id)
-    setDetails(null)
+    if (!keep) setDetails(null)
     const [{ data: recipients }, { data: answers }, report] = await Promise.all([
       supabase.from('voice_campaign_recipients').select('phone, name, resident_id').eq('campaign_id', id),
-      supabase.from('voice_campaign_answers').select('phone, digit, label, answered_at').eq('campaign_id', id).order('answered_at'),
+      supabase.from('voice_campaign_answers').select('phone, digit, label, answered_at, raw').eq('campaign_id', id).order('answered_at'),
       fetch(`/api/pbx/campaign/report?id=${id}`).then((r) => r.json()).catch(() => ({ calls: [] })),
     ])
     setDetails({ recipients: recipients || [], answers: answers || [], calls: report?.calls || [] })
   }
+
+  // רענון אוטומטי של התוצאות כל 15 שניות כשהודעה פתוחה
+  useEffect(() => {
+    if (!openId) return
+    const t = setInterval(() => openCampaign(openId, true), 15000)
+    return () => clearInterval(t)
+  }, [openId])
 
   const CALL_STATUS: Record<string, string> = { answered: 'ענה', noAnswer: 'לא ענה', busy: 'תפוס', failed: 'נכשל' }
   const openCamp = campaigns.find((x) => x.id === openId)
@@ -246,7 +253,9 @@ export default function VoiceSendPage() {
     const answers: Ans[] = (details?.answers || []).filter((a) => a.phone === r.phone).map((a) => {
       const sameDay = openCamp ? ilDay(a.answered_at) === ilDay(openCamp.created_at) : true
       // שיחה חוזרת: הנמען לא ענה לשיחה היוצאת, או שההקשה הגיעה יותר מ-2 דקות אחרי סוף השיחה היוצאת
-      const callback = !answeredCall || !sameDay || (callEnd > 0 && ilSecs(a.answered_at) > callEnd + 120)
+      // המרכזיה מסמנת אם ההקשה הייתה בשיחה היוצאת (out) או כשהנמען התקשר בחזרה (in); אם אין סימון — לפי הזמנים
+      const callType = String(a.raw?.PBXcallType || '').toLowerCase()
+      const callback = callType ? callType !== 'out' : (!answeredCall || !sameDay || (callEnd > 0 && ilSecs(a.answered_at) > callEnd + 120))
       const mins = openCamp ? (new Date(a.answered_at).getTime() - new Date(openCamp.created_at).getTime()) / 60000 : 0
       return { label: a.label, at: a.answered_at, after: afterText(mins), callback }
     })
@@ -467,6 +476,8 @@ export default function VoiceSendPage() {
                             {Object.entries(answerCounts).map(([k, n]) => <span key={k} className="rounded-full bg-gray-100 px-2 py-0.5">{k}: <b>{n}</b></span>)}
                             {callbackCount > 0 && <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5">חזרו והקישו בשיחה חוזרת: <b>{callbackCount}</b></span>}
                             <Button variant="outline" size="sm" onClick={exportExcel}><FileSpreadsheet className="h-4 w-4 ml-1" />אקסל</Button>
+                            <Button variant="outline" size="sm" onClick={() => openCampaign(c.id, true)}>רענן</Button>
+                            <span className="text-xs text-gray-400">מתעדכן לבד כל 15 שניות</span>
                           </div>
                           <table className="w-full text-sm">
                             <thead className="bg-gray-50 text-gray-600"><tr><th className="text-right p-2">שם</th><th className="text-right p-2">טלפון</th><th className="text-right p-2">השיחה היוצאת</th><th className="text-right p-2">תשובה</th><th className="text-right p-2">מתי ואיך</th></tr></thead>
