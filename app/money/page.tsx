@@ -58,6 +58,12 @@ export default function MoneyPage() {
   const [tileCat, setTileCat] = useState('')
   // משבצות הספקים: כמה מגיע לנו / כמה כבר נכנס — פירוט לפי ספק
   const [supTile, setSupTile] = useState<null | 'due' | 'paid'>(null)
+  // חיוב ושימוש בטכנוליין
+  const [pbxAccount, setPbxAccount] = useState<{ plan?: string; monthly?: number; overage?: number; wallet?: number } | null>(null)
+  const [pbxAccountErr, setPbxAccountErr] = useState('')
+  useEffect(() => {
+    fetch('/api/pbx/account').then((r) => r.json()).then((j) => { if (j?.ok) setPbxAccount(j); else setPbxAccountErr(j?.error || 'שגיאה') }).catch(() => setPbxAccountErr('שגיאה'))
+  }, [])
   const [tileSort, setTileSort] = useState<'value' | 'category'>('value')
   const tileScrollRef = useRef<HTMLDivElement>(null)
   const restoreScrollRef = useRef<number | null>(null)
@@ -273,6 +279,12 @@ export default function MoneyPage() {
         <button type="button" onClick={() => setTile('profit')} className="text-right"><Card className="h-full hover:shadow-md hover:border-blue-300 transition"><CardContent className="p-4"><p className="text-sm text-gray-500">רווח משוער</p><p className="text-2xl font-bold text-blue-700">{formatCurrency(totals.profit)}</p><p className="text-xs text-gray-400">לפי מחיר ספק, או אחוז הרווח של המוצר · לחצו לרשימה</p></CardContent></Card></button>
         <button type="button" onClick={() => setSupTile('due')} className="text-right"><Card className="h-full hover:shadow-md hover:border-blue-300 transition"><CardContent className="p-4"><p className="text-sm text-gray-500">מגיע לנו מהספקים</p><p className="text-2xl font-bold text-orange-600">{formatCurrency(supTotals.due)}</p><p className="text-xs text-gray-400">רווח שהספקים עוד חייבים (לפי מה שהלקוחות שילמו) · לחצו לפירוט</p></CardContent></Card></button>
         <button type="button" onClick={() => setSupTile('paid')} className="text-right"><Card className="h-full hover:shadow-md hover:border-blue-300 transition"><CardContent className="p-4"><p className="text-sm text-gray-500">נכנס מהספקים</p><p className="text-2xl font-bold text-green-600">{formatCurrency(supTotals.paid)}</p><p className="text-xs text-gray-400">כל מה שהספקים כבר העבירו (כולל קיזוז) · לחצו לפירוט</p></CardContent></Card></button>
+        <Card className="h-full"><CardContent className="p-4"><p className="text-sm text-gray-500">טכנוליין (מרכזיה)</p>
+          {pbxAccount ? (<>
+            <p className="text-2xl font-bold">{formatCurrency(pbxAccount.monthly || 0)}<span className="text-sm font-normal text-gray-500"> לחודש</span></p>
+            <p className="text-xs text-gray-500">חבילה: {pbxAccount.plan || '—'} · חריגה החודש: {formatCurrency(pbxAccount.overage || 0)} · יתרה בארנק: {formatCurrency(pbxAccount.wallet || 0)}</p>
+          </>) : <p className="text-xs text-gray-400 mt-2">{pbxAccountErr ? 'לא הצלחנו לקרוא מטכנוליין' : 'טוען...'}</p>}
+        </CardContent></Card>
       </div>
 
       <Card>

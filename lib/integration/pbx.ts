@@ -195,3 +195,28 @@ export async function runCampaign(opts: {
   if (String(json.status).toLowerCase() !== 'ok') throw new Error(`${json.note || 'שגיאה מהמרכזיה'} (קוד ${json.errorCode ?? '?'})`)
   return json as PbxResponse & { campaignId?: string | number; phones?: number; errorPhones?: number; blockedPhones?: number; billing?: string; accountSum?: string; fileLong?: number }
 }
+
+// ---------- מצב הטלפונים במחשב (שלוחות SIP) — בלי פרטי התחברות ----------
+export async function readSipStatus() {
+  const json = await readIvr({ action: 'sipList' })
+  return ((json?.extensions || []) as any[]).map((e) => ({
+    name: String(e.name || ''),
+    extension: String(e.extension || ''),
+    online: Number(e.online) === 1,
+    enabled: Number(e.enabled ?? 1) === 1,
+  }))
+}
+
+// ---------- חיוב ושימוש בחשבון (מפתח חשבון נפרד) ----------
+export async function readAccountUsage() {
+  const key = process.env.TECHNOLINE_ACCOUNT_KEY
+  if (!key) throw new Error('TECHNOLINE_ACCOUNT_KEY לא מוגדר')
+  const res = await fetch('https://api.tlivr.com/accountApi.php?action=usage', {
+    headers: { 'X-Account-Key': key },
+    signal: AbortSignal.timeout(15000),
+    cache: 'no-store',
+  })
+  const json = await res.json().catch(() => null)
+  if (!json?.ok) throw new Error(json?.error ? `שגיאה מטכנוליין: ${json.error}` : `תשובה לא קריאה (HTTP ${res.status})`)
+  return json as { systems: { plan: string; monthly: number; wallet: number; overage: number; numbers: number; extensions: number }[]; total_monthly: number; charged_this_month: number }
+}
