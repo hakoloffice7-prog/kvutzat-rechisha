@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Loader2, Mic, Square, Send, PhoneCall, Calculator, FileSpreadsheet, Trash2 } from 'lucide-react'
 import { MultiSelect } from '@/components/MultiSelect'
 import { STATUS_LABELS, STATUS_ORDER, formatStatusDate, fullAddress } from '@/lib/utils'
+import { usePhoneNames } from '@/lib/usePhoneNames'
 import { KEY_ACTION_LABELS, MAX_RECIPIENTS, ROUTE_TARGETS, PERSONAL_VARS, hasPersonalVars, renderPersonal, type KeyAction, type KeysMap } from '@/lib/voiceCampaign'
 
 type Option = { id: string; name: string }
@@ -65,6 +66,7 @@ export default function VoiceSendPage() {
   const [includePhone2, setIncludePhone2] = useState(false)
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set())
   const [freeText, setFreeText] = useState('')
+  const ownerOf = usePhoneNames()
 
   // הודעה
   const [title, setTitle] = useState('')
@@ -139,9 +141,12 @@ export default function VoiceSendPage() {
   // מספרים חופשיים: שורה לכל מספר, אפשר להוסיף שם אחרי פסיק
   const freeRecipients = useMemo(() => freeText.split('\n').map((line) => {
     const [p, ...rest] = line.split(/[,\t]/)
-    const name = rest.join(' ').trim() || undefined
-    return { phone: digitsOf(p || ''), name, vars: { 'שם': name || '' } as Record<string, string> }
-  }).filter((r) => r.phone.length >= 9), [freeText])
+    const phone = digitsOf(p || '')
+    // מספר שכבר במערכת — השם של הלקוח נכנס לבד (אם לא נכתב שם אחר)
+    const owner = ownerOf(phone)
+    const name = rest.join(' ').trim() || owner?.name || undefined
+    return { phone, name, residentId: owner?.id || null, vars: { 'שם': name || '' } as Record<string, string> }
+  }).filter((r) => r.phone.length >= 9), [freeText, ownerOf])
 
   const selected = filtered.filter((r) => !unchecked.has(r.phone))
   const allRecipients = [
@@ -314,7 +319,12 @@ export default function VoiceSendPage() {
             <textarea value={freeText} onChange={(e) => setFreeText(e.target.value)} rows={3} dir="rtl"
               placeholder={'מספר בכל שורה. אפשר להוסיף שם אחרי פסיק, למשל:\n0501234567, משה כהן'}
               className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
-            {freeRecipients.length > 0 && <p className="text-xs text-gray-500">{freeRecipients.length} מספרים נוספים</p>}
+            {freeRecipients.length > 0 && (
+              <div className="text-xs text-gray-500 space-y-0.5">
+                <p>{freeRecipients.length} מספרים נוספים:</p>
+                {freeRecipients.map((r) => <p key={r.phone}><span dir="ltr">{r.phone}</span> — {r.name || <span className="text-gray-400">ללא שם</span>}{r.residentId ? ' (לקוח במערכת)' : ''}</p>)}
+              </div>
+            )}
           </div>
           <p className="text-sm font-semibold">סה״כ נמענים: {allRecipients.length}{allRecipients.length > MAX_RECIPIENTS ? ` — יותר מדי (עד ${MAX_RECIPIENTS})` : ''}</p>
         </CardContent>

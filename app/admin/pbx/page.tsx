@@ -3,6 +3,8 @@
 // מבנה המרכזיה (מנהל בלבד): כל השלוחות והתפריטים בטכנוליין — קריאה בלבד, לא משנה כלום במרכזיה.
 import { useEffect, useState } from 'react'
 import { useIsAdmin } from '@/components/RoleProvider'
+import Link from 'next/link'
+import { usePhoneNames } from '@/lib/usePhoneNames'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Loader2, RefreshCw, FileSpreadsheet, Printer } from 'lucide-react'
@@ -58,6 +60,18 @@ export default function PbxPage() {
   const [from, setFrom] = useState(daysAgo(3))
   const [to, setTo] = useState(dayKey(new Date()))
   const [report, setReport] = useState<{ id: string; title: string; data: any } | null>(null)
+  // שם הלקוח לכל מספר שמופיע במערכת
+  const ownerOf = usePhoneNames()
+  const nameOf = (phone: string | null | undefined, fallback?: string) => ownerOf(phone)?.name || fallback || ''
+  const Who = ({ phone, fallback }: { phone: string | null | undefined; fallback?: string }) => {
+    const o = ownerOf(phone)
+    return (
+      <span>
+        {o ? <Link href={`/residents/${o.id}`} className="font-medium hover:text-blue-600 ml-2">{o.name}</Link> : fallback ? <span className="ml-2">{fallback}</span> : null}
+        <span className="text-gray-500" dir="ltr">{phone || 'חסוי'}</span>
+      </span>
+    )
+  }
 
   async function fetchJson(url: string) {
     const res = await fetch(url)
@@ -103,17 +117,17 @@ export default function PbxPage() {
     if (report) return {
       title: `דוח קמפיין ${report.title}`,
       headers: ['טלפון', 'שם', 'מצב', 'הקיש', 'משך', 'ניסיונות', 'שעה', 'סיבת ניתוק'],
-      rows: (report.data?.calls || []).map((c: any) => [c.phone, c.name, CALL_STATUS[c.status] || c.status, c.digits || '', c.duration, c.retries, c.lastCall, c.q850Text]),
+      rows: (report.data?.calls || []).map((c: any) => [c.phone, nameOf(c.phone, c.name), CALL_STATUS[c.status] || c.status, c.digits || '', c.duration, c.retries, c.lastCall, c.q850Text]),
     }
     if (tab === 'inbound') return {
       title: `שיחות נכנסות ${range}`,
-      headers: ['מתי', 'מי התקשר', 'משך', 'נכנס ל', 'הגיע עד', 'מי ענה'],
-      rows: list.map((c) => [unixTime(c.start), c.phone || 'חסוי', secs(c.seconds), c.entryName, c.lastName, (c.recordings || []).map((r: any) => r.answerPhone).filter(Boolean).join(', ')]),
+      headers: ['מתי', 'שם', 'מי התקשר', 'משך', 'נכנס ל', 'הגיע עד', 'מי ענה'],
+      rows: list.map((c) => [unixTime(c.start), nameOf(c.phone), c.phone || 'חסוי', secs(c.seconds), c.entryName, c.lastName, (c.recordings || []).map((r: any) => r.answerPhone).filter(Boolean).join(', ')]),
     }
     if (tab === 'outbound') return {
       title: `שיחות יוצאות ${range}`,
-      headers: ['מתי', 'מקור', 'חויג אל', 'מצב', 'צלצול (שניות)', 'שיחה'],
-      rows: list.map((c) => [unixTime(c.time), c.source === 'campaign' ? 'קמפיין' : `שלוחה ${c.extension || ''}`, c.target, c.answered ? 'ענה' : (CALL_STATUS[c.status] || c.status), c.ringSeconds, secs(c.talkSeconds)]),
+      headers: ['מתי', 'מקור', 'שם', 'חויג אל', 'מצב', 'צלצול (שניות)', 'שיחה'],
+      rows: list.map((c) => [unixTime(c.time), c.source === 'campaign' ? 'קמפיין' : `שלוחה ${c.extension || ''}`, nameOf(c.target, c.targetName), c.target, c.answered ? 'ענה' : (CALL_STATUS[c.status] || c.status), c.ringSeconds, secs(c.talkSeconds)]),
     }
     if (tab === 'campaigns') return {
       title: `צינתוקים והודעות קוליות ${range}`,
@@ -215,7 +229,7 @@ export default function PbxPage() {
                 <tbody>
                   {(report.data?.calls || []).map((c: any, i: number) => (
                     <tr key={i} className="border-b">
-                      <td className={td} dir="ltr">{c.phone}</td><td className={td}>{c.name}</td>
+                      <td className={td}><span dir="ltr">{c.phone}</span></td><td className={td}>{ownerOf(c.phone) ? <Link href={`/residents/${ownerOf(c.phone)!.id}`} className="font-medium hover:text-blue-600">{ownerOf(c.phone)!.name}</Link> : c.name}</td>
                       <td className={td}>{CALL_STATUS[c.status] || c.status}</td>
                       <td className={`${td} font-semibold`}>{c.digits || '—'}</td>
                       <td className={td}>{c.duration}</td><td className={td}>{c.retries}</td><td className={td}>{c.lastCall}</td><td className={`${td} text-xs text-gray-500`}>{c.q850Text}</td>
@@ -241,7 +255,7 @@ export default function PbxPage() {
               <thead className="bg-gray-50 text-gray-600"><tr><th className={th}>מתי</th><th className={th}>מי התקשר</th><th className={th}>משך</th><th className={th}>נכנס ל</th><th className={th}>הגיע עד</th><th className={th}>מי ענה</th><th className={th}>הקלטה</th></tr></thead>
               <tbody>{rows.map((c: any) => (
                 <tr key={c.callId} className="border-b">
-                  <td className={td}>{unixTime(c.start)}</td><td className={td} dir="ltr">{c.phone || 'חסוי'}</td><td className={td}>{secs(c.seconds)}</td>
+                  <td className={td}>{unixTime(c.start)}</td><td className={td}><Who phone={c.phone} /></td><td className={td}>{secs(c.seconds)}</td>
                   <td className={td}>{c.entryName}</td><td className={td}>{c.lastName}</td>
                   <td className={td}>{(c.recordings || []).map((r: any) => r.answerPhone).filter(Boolean).join(', ') || '—'}</td>
                   <td className={td}>{(c.recordings || []).map((r: any) => <a key={r.recId} href={r.recUrl} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline ml-2">▶ האזנה</a>)}</td>
@@ -254,7 +268,7 @@ export default function PbxPage() {
               <tbody>{rows.map((c: any, i: number) => (
                 <tr key={`${c.callId}-${i}`} className="border-b">
                   <td className={td}>{unixTime(c.time)}</td><td className={td}>{c.source === 'campaign' ? 'קמפיין' : `שלוחה ${c.extension || ''}`}</td>
-                  <td className={td} dir="ltr">{c.target}{c.targetName ? ` (${c.targetName})` : ''}</td>
+                  <td className={td}><Who phone={c.target} fallback={c.targetName} /></td>
                   <td className={td}>{c.answered ? 'ענה' : (CALL_STATUS[c.status] || c.status)}</td>
                   <td className={td}>{c.ringSeconds}ש׳</td><td className={td}>{secs(c.talkSeconds)}</td>
                   <td className={td}>{(c.recordings || []).map((r: any) => <a key={r.recId} href={r.recUrl} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline ml-2">▶ האזנה</a>)}</td>
