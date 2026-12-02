@@ -21,7 +21,7 @@ export type CommissionOrder = {
   is_global_price: boolean | null
   residents: { name: string; projects: { city_id: string } | null } | null
   order_payments: { amount: number | null; paid_to?: string | null }[]
-  order_items: { description?: string | null; customer_price: number | null; quantity?: number | null; order_item_costs: { supplier_price: number | null } | null }[]
+  order_items: { description?: string | null; product_type?: string | null; customer_price: number | null; quantity?: number | null; order_item_costs: { supplier_price: number | null } | null }[]
   order_costs: { global_supplier_price: number | null } | null
 }
 
@@ -36,7 +36,7 @@ export type Representative = {
 }
 
 export const COMMISSION_ORDER_SELECT =
-  'id, order_number, status, created_at, category_id, supplier_id, total_price, is_global_price, residents(name, projects(city_id)), order_payments(amount, paid_to), order_items(description, customer_price, quantity, order_item_costs(supplier_price)), order_costs(global_supplier_price)'
+  'id, order_number, status, created_at, category_id, supplier_id, total_price, is_global_price, residents(name, projects(city_id)), order_payments(amount, paid_to), order_items(description, product_type, customer_price, quantity, order_item_costs(supplier_price)), order_costs(global_supplier_price)'
 
 // רווח משוער: לפי מחיר ספק אם הוקלד; אחרת לפי אחוז הרווח של המוצר (בסכום ליחידה — 10% כהערכה)
 export function estimateProfit(o: CommissionOrder, catById: Map<string, CommissionCategory>) {
@@ -85,10 +85,20 @@ export function supplierCompanyShare(
 ) {
   const myRules = supplier ? rules.filter((r) => r.supplier_id === supplier.id) : []
   const items = o.is_global_price ? [] : o.order_items
-  const matched = items.map((i) => ({
-    item: i,
-    rule: myRules.find((r) => r.name.trim() && (i.description || '').includes(r.name.trim())),
-  }))
+  // התאמה לכלל בהסכם: קודם לפי סוג המוצר שנבחר בפריט, אחרת לפי התיאור — השם הארוך ביותר שמופיע
+  // (כדי ש"חלון גדול" לא ייתפס כ"חלון")
+  const ruleFor = (i: CommissionOrder['order_items'][number]) => {
+    const type = (i.product_type || '').trim()
+    if (type) {
+      const exact = myRules.find((r) => r.name.trim() === type)
+      if (exact) return exact
+    }
+    const text = `${type} ${i.description || ''}`
+    return myRules
+      .filter((r) => r.name.trim() && text.includes(r.name.trim()))
+      .sort((a, b) => b.name.trim().length - a.name.trim().length)[0]
+  }
+  const matched = items.map((i) => ({ item: i, rule: ruleFor(i) }))
   if (myRules.length && matched.some((m) => m.rule)) {
     let total = 0
     for (const { item, rule } of matched) {

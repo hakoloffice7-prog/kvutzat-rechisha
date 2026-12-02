@@ -92,7 +92,7 @@ export default function MoneyPage() {
 
   async function load() {
     const [o, c, cat, r, e, s, st] = await Promise.all([
-      supabase.from('orders').select('id, order_number, status, created_at, category_id, supplier_id, total_price, is_global_price, residents(name, projects(city_id)), order_payments(amount, paid_to), order_items(description, customer_price, quantity, order_item_costs(supplier_price)), order_costs(global_supplier_price)'),
+      supabase.from('orders').select('id, order_number, status, created_at, category_id, supplier_id, total_price, is_global_price, residents(name, projects(city_id)), order_payments(amount, paid_to), order_items(description, product_type, customer_price, quantity, order_item_costs(supplier_price)), order_costs(global_supplier_price)'),
       supabase.from('cities').select('id, name').order('name'),
       supabase.from('categories').select('id, name, kind, all_profit, profit_type, profit_value').order('name'),
       supabase.from('representatives').select('*').order('name'),
