@@ -19,7 +19,7 @@ type OrderRow = {
   id: string; order_number: number | null; status: string; category_id: string | null
   residents: { id: string; name: string; phone: string | null; phone2: string | null; address: string | null; floor: string | null; apartment: string | null; projects: { city_id: string } | null } | null
 }
-type Campaign = { id: string; title: string; message: string; keys: KeysMap; is_test: boolean; recipients_count: number; status: string; error: string | null; created_by_name: string | null; created_at: string }
+type Campaign = { id: string; title: string; message: string; keys: KeysMap; is_test: boolean; recipients_count: number; status: string; error: string | null; created_by_name: string | null; created_at: string; scheduled_for: string | null }
 
 const DEFAULT_KEYS: KeysMap = {
   '1': { action: 'answer', label: 'מעוניין, היום מתאים' },
@@ -87,6 +87,11 @@ export default function VoiceSendPage() {
   const [keys, setKeys] = useState<KeysMap>(DEFAULT_KEYS)
   const [dialRetries, setDialRetries] = useState(3)
   const [testPhone, setTestPhone] = useState('')
+  // שליחה מתוזמנת (שעון מקומי, YYYY-MM-DDTHH:MM); ריק = עכשיו
+  const [sendAt, setSendAt] = useState('')
+  const localKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const inMinutes = (m: number) => setSendAt(localKey(new Date(Date.now() + m * 60000)))
+  const sendAtText = sendAt ? new Date(sendAt).toLocaleString('he-IL', { weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 
   const [busy, setBusy] = useState<'' | 'demo' | 'test' | 'send'>('')
   const [msg, setMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
@@ -197,13 +202,15 @@ export default function VoiceSendPage() {
     if (mode === 'audio' && !audio) return setMsg({ type: 'error', text: 'הקליטו או צרפו קובץ הקלטה' })
     if (kind !== 'test' && !allRecipients.length) return setMsg({ type: 'error', text: 'לא נבחרו נמענים' })
     if (kind === 'test' && digitsOf(testPhone).length < 9) return setMsg({ type: 'error', text: 'הקלידו מספר טלפון לשיחת הבדיקה' })
-    if (kind === 'send' && !confirm(`לשלוח את ההודעה ל-${allRecipients.length} נמענים?\nהשליחה עולה יחידות מהחשבון בטכנוליין.`)) return
+    if (kind === 'send' && !confirm(sendAt
+      ? `לתזמן את ההודעה ל-${allRecipients.length} נמענים, שתצא ב${sendAtText}?\nהשליחה עולה יחידות מהחשבון בטכנוליין.`
+      : `לשלוח את ההודעה ל-${allRecipients.length} נמענים עכשיו?\nהשליחה עולה יחידות מהחשבון בטכנוליין.`)) return
     setBusy(kind)
     try {
       const fd = new FormData()
       fd.append('data', JSON.stringify({
         title: title.trim() || 'הודעה לקבוצה', text: mode === 'text' ? text : '', keys, dialRetries, mode: kind,
-        recipients: allRecipients, testPhone,
+        recipients: allRecipients, testPhone, sendAt: kind === 'send' ? sendAt : '',
       }))
       if (mode === 'audio' && audio) fd.append('audio', audio.wav, 'message.wav')
       const res = await fetch('/api/pbx/campaign', { method: 'POST', body: fd })
@@ -212,7 +219,8 @@ export default function VoiceSendPage() {
       const skipped = (json.errorPhones || 0) + (json.blockedPhones || 0)
       if (kind === 'demo') setMsg({ type: 'ok', text: `נבדק בלי לשלוח: ${json.phones} נמענים יקבלו את ההודעה${skipped ? ` (${skipped} מספרים לא תקינים או חסומים)` : ''}. עלות ${json.personal ? 'משוערת (לפי הנמען הראשון)' : 'משוערת'}: ${json.billing} יחידות${json.fileLong ? ` · אורך ההודעה ${json.fileLong} שניות` : ''}.` })
       else if (kind === 'test') setMsg({ type: 'ok', text: 'שיחת הבדיקה יצאה. הטלפון יצלצל בעוד כמה שניות — אפשר לנסות את המקשים.' })
-      else setMsg({ type: 'ok', text: `ההודעה נשלחה ל-${json.phones} נמענים${skipped ? ` (${skipped} לא נשלחו — מספר לא תקין או חסום)` : ''}. התשובות יופיעו למטה.` })
+      else setMsg({ type: 'ok', text: `${sendAt ? `ההודעה תוזמנה ל${sendAtText}` : 'ההודעה נשלחה'} ל-${json.phones} נמענים${skipped ? ` (${skipped} לא נשלחו — מספר לא תקין או חסום)` : ''}. התשובות יופיעו למטה.` })
+      if (kind === 'send') setSendAt('')
       if (kind !== 'demo') { loadCampaigns(); if (json.id) openCampaign(json.id) }
     } catch (e: any) {
       setMsg({ type: 'error', text: e?.message || 'השליחה נכשלה' })
@@ -463,12 +471,21 @@ ${detailRows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name || '')}</td><t
       <Card>
         <CardHeader><CardTitle className="text-lg">3. בדיקה ושליחה</CardTitle></CardHeader>
         <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-medium">מתי לשלוח:</span>
+            <Button variant={!sendAt ? 'default' : 'outline'} size="sm" onClick={() => setSendAt('')}>עכשיו</Button>
+            <Button variant="outline" size="sm" onClick={() => inMinutes(30)}>בעוד חצי שעה</Button>
+            <Button variant="outline" size="sm" onClick={() => inMinutes(60)}>בעוד שעה</Button>
+            <input type="datetime-local" value={sendAt} onChange={(e) => setSendAt(e.target.value)} className="h-9 rounded-md border border-gray-200 px-2" dir="ltr" />
+            {sendAt && <span className="text-blue-700">תצא ב{sendAtText}</span>}
+          </div>
+          <p className="text-xs text-gray-500">אפשר לתזמן עד 21 יום קדימה. שיחת בדיקה ובדיקת מחיר יוצאות תמיד מיד.</p>
           <div className="flex flex-wrap items-center gap-2">
             <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="הטלפון שלכם לבדיקה" className="w-48 h-9" dir="ltr" />
             <Button variant="outline" onClick={() => submit('test')} disabled={!!busy}>{busy === 'test' ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneCall className="h-4 w-4 ml-1" />}שיחת בדיקה</Button>
             <Button variant="outline" onClick={() => submit('demo')} disabled={!!busy}>{busy === 'demo' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Calculator className="h-4 w-4 ml-1" />}בדיקת מחיר (בלי לשלוח)</Button>
             <Button onClick={() => submit('send')} disabled={!!busy || !allRecipients.length || allRecipients.length > MAX_RECIPIENTS} className="bg-green-600 hover:bg-green-700">
-              {busy === 'send' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4 ml-1" />}שלח ל-{allRecipients.length} נמענים
+              {busy === 'send' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4 ml-1" />}{sendAt ? 'תזמן' : 'שלח'} ל-{allRecipients.length} נמענים
             </Button>
           </div>
           {msg && <p className={`text-sm ${msg.type === 'ok' ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</p>}
@@ -488,6 +505,7 @@ ${detailRows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name || '')}</td><t
                       <span className="font-medium">{c.title}</span>
                       {c.is_test && <span className="text-xs text-gray-500 mr-2">(בדיקה)</span>}
                       {c.status === 'failed' && <span className="text-xs text-red-600 mr-2">נכשל: {c.error}</span>}
+                      {c.scheduled_for && <span className={`text-xs mr-2 ${new Date(c.scheduled_for) > new Date() ? 'text-blue-700' : 'text-gray-500'}`}>{new Date(c.scheduled_for) > new Date() ? '⏰ מתוזמן ל' : 'תוזמן ל'}{new Date(c.scheduled_for).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>}
                     </span>
                     <span className="text-xs text-gray-500">{formatStatusDate(c.created_at)} · {c.recipients_count} נמענים{c.created_by_name ? ` · ${c.created_by_name}` : ''}</span>
                   </button>

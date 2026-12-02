@@ -74,6 +74,23 @@ export async function POST(request: Request) {
     keys[String(d)] = { action: k.action, label: String(k.label || '').slice(0, 60), reply: String(k.reply || '').slice(0, 200), ...(target ? { target } : {}) }
   }
   const dialRetries = Number(data.dialRetries) || 3
+  // שליחה מתוזמנת: data.sendAt = 'YYYY-MM-DDTHH:MM' בשעון ישראל (מהשדה בדפדפן)
+  let sendTime: string | undefined
+  let scheduledFor: string | null = null
+  if (mode === 'send' && typeof data.sendAt === 'string' && data.sendAt) {
+    const m = data.sendAt.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/)
+    if (!m) return NextResponse.json({ error: 'זמן התזמון לא תקין' }, { status: 400 })
+    // הפרש שעון ישראל מ-UTC באותו רגע (שעון חורף/קיץ)
+    const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])
+    const ilHour = Number(new Date(asUtc).toLocaleString('en-US', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hour12: false }))
+    const offsetH = ((ilHour - new Date(asUtc).getUTCHours()) + 24) % 24
+    const when = new Date(asUtc - offsetH * 3600_000)
+    const diff = when.getTime() - Date.now()
+    if (diff < 60_000) return NextResponse.json({ error: 'זמן התזמון צריך להיות בעתיד' }, { status: 400 })
+    if (diff > 21 * 86400_000) return NextResponse.json({ error: 'אפשר לתזמן עד 21 יום קדימה' }, { status: 400 })
+    sendTime = `${m[1].slice(2)}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:00`
+    scheduledFor = when.toISOString()
+  }
   const origin = new URL(request.url).origin
   const textFor = (r: Recipient) => (personal ? renderPersonal(text, r.vars || {}) : text)
 
@@ -94,7 +111,7 @@ export async function POST(request: Request) {
     const admin = createAdminClient()
     const { data: camp, error } = await admin.from('voice_campaigns').insert({
       title, message: text || '(הקלטה)', keys, is_test: mode === 'test', recipients_count: recipients.length,
-      status: 'sending', created_by: user.id, created_by_name: profile?.full_name || user.email || null,
+      status: 'sending', scheduled_for: scheduledFor, created_by: user.id, created_by_name: profile?.full_name || user.email || null,
     }).select('id, token').single()
     if (error || !camp) throw new Error('שמירת ההודעה נכשלה')
 
@@ -107,15 +124,15 @@ export async function POST(request: Request) {
     try {
       if (!personal) {
         await admin.from('voice_campaign_recipients').insert(recipients.map((r) => ({ campaign_id: camp.id, phone: r.phone, name: r.name || null, resident_id: r.residentId || null, order_id: r.orderId || null })))
-        const r = await runCampaign({ phones: recipients.map((x) => x.phone), title: runTitle, text, wav, keysAction, dialRetries: retries })
-        await admin.from('voice_campaigns').update({ status: 'sent', pbx_campaign_id: r.campaignId != null ? String(r.campaignId) : null }).eq('id', camp.id)
+        const r = await runCampaign({ phones: recipients.map((x) => x.phone), title: runTitle, text, wav, keysAction, dialRetries: retries, sendTime })
+        await admin.from('voice_campaigns').update({ status: sendTime ? 'scheduled' : 'sent', pbx_campaign_id: r.campaignId != null ? String(r.campaignId) : null }).eq('id', camp.id)
         return NextResponse.json({ ok: true, id: camp.id, phones: r.phones, errorPhones: r.errorPhones, blockedPhones: r.blockedPhones, billing: r.billing })
       }
       // נוסח אישי: הודעה נפרדת לכל נמען, עם הפרטים שלו
       const results = await inBatches(recipients, 8, async (r) => {
         const t = textFor(r)
         try {
-          const res = await runCampaign({ phones: [r.phone], title: runTitle, text: t, keysAction, dialRetries: retries })
+          const res = await runCampaign({ phones: [r.phone], title: runTitle, text: t, keysAction, dialRetries: retries, sendTime })
           return { r, t, pbx: res.campaignId != null ? String(res.campaignId) : null, ok: true }
         } catch (e: any) {
           return { r, t, pbx: null, ok: false, err: e?.message as string }
@@ -127,7 +144,7 @@ export async function POST(request: Request) {
       const sent = results.filter((x) => x.ok).length
       const failed = results.filter((x) => !x.ok)
       await admin.from('voice_campaigns').update({
-        status: sent ? 'sent' : 'failed', pbx_campaign_id: 'multi',
+        status: sent ? (sendTime ? 'scheduled' : 'sent') : 'failed', pbx_campaign_id: 'multi',
         error: failed.length ? `${failed.length} לא נשלחו: ${failed[0].err || ''}`.slice(0, 300) : null,
       }).eq('id', camp.id)
       if (!sent) throw new Error(failed[0]?.err || 'השליחה נכשלה')

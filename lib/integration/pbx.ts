@@ -164,6 +164,7 @@ export async function runCampaign(opts: {
   keysAction: Record<string, string>
   dialRetries: number
   demo?: boolean
+  sendTime?: string // 'yy-mm-dd hh:ii:ss' בשעון ישראל — שליחה מתוזמנת (עד 21 יום קדימה)
 }) {
   const common: Record<string, string> = {
     action: 'campaignRun',
@@ -173,6 +174,7 @@ export async function runCampaign(opts: {
     betweenRetries: '20',
     reasonableHours: 'yes',
     ...(opts.demo ? { demo: 'yes' } : {}),
+    ...(opts.sendTime ? { sendTime: opts.sendTime } : {}),
   }
   for (const [d, v] of Object.entries(opts.keysAction)) common[`keysAction-${d}`] = v
   let res: Response
