@@ -228,6 +228,14 @@ export default function VoiceSendPage() {
     setBusy('')
   }
 
+  async function cancelScheduled(c: Campaign) {
+    if (!confirm(`לבטל את ההודעה "${c.title}" שמתוזמנת ל${new Date(c.scheduled_for || '').toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}?\nאחרי ביטול היא לא תצא, ואי אפשר להחזיר אותה.`)) return
+    const res = await fetch('/api/pbx/campaign/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) })
+    const json = await res.json().catch(() => ({}))
+    setMsg(res.ok ? { type: 'ok', text: `ההודעה "${c.title}" בוטלה ולא תצא.` } : { type: 'error', text: json.error || 'הביטול נכשל' })
+    loadCampaigns()
+  }
+
   async function openCampaign(id: string, keep = false) {
     setOpenId(id)
     if (!keep) setDetails(null)
@@ -505,10 +513,14 @@ ${detailRows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name || '')}</td><t
                       <span className="font-medium">{c.title}</span>
                       {c.is_test && <span className="text-xs text-gray-500 mr-2">(בדיקה)</span>}
                       {c.status === 'failed' && <span className="text-xs text-red-600 mr-2">נכשל: {c.error}</span>}
-                      {c.scheduled_for && <span className={`text-xs mr-2 ${new Date(c.scheduled_for) > new Date() ? 'text-blue-700' : 'text-gray-500'}`}>{new Date(c.scheduled_for) > new Date() ? '⏰ מתוזמן ל' : 'תוזמן ל'}{new Date(c.scheduled_for).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>}
+                      {c.status === 'cancelled' && <span className="text-xs text-gray-500 mr-2">❌ בוטל</span>}
+                      {c.scheduled_for && c.status !== 'cancelled' && <span className={`text-xs mr-2 ${new Date(c.scheduled_for) > new Date() ? 'text-blue-700' : 'text-gray-500'}`}>{new Date(c.scheduled_for) > new Date() ? '⏰ מתוזמן ל' : 'תוזמן ל'}{new Date(c.scheduled_for).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>}
                     </span>
                     <span className="text-xs text-gray-500">{formatStatusDate(c.created_at)} · {c.recipients_count} נמענים{c.created_by_name ? ` · ${c.created_by_name}` : ''}</span>
                   </button>
+                  {c.status === 'scheduled' && c.scheduled_for && new Date(c.scheduled_for) > new Date() && (
+                    <button onClick={() => cancelScheduled(c)} className="text-xs text-red-600 hover:underline mr-1 mb-1">בטל את השליחה המתוזמנת</button>
+                  )}
                   {openId === c.id && (
                     <div className="pb-3">
                       {!details ? <Loader2 className="h-5 w-5 animate-spin text-blue-600" /> : (

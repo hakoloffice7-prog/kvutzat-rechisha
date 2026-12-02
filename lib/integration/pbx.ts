@@ -222,3 +222,11 @@ export async function readAccountUsage() {
   if (!json?.ok) throw new Error(json?.error ? `שגיאה מטכנוליין: ${json.error}` : `תשובה לא קריאה (HTTP ${res.status})`)
   return json as { systems: { plan: string; monthly: number; wallet: number; overage: number; numbers: number; extensions: number }[]; total_monthly: number; charged_this_month: number }
 }
+
+// ביטול קמפיין (בעיקר מתוזמן שעוד לא יצא) — סופי, אי אפשר להחזיר
+export async function stopCampaign(campaignId: string) {
+  const json = await readCampaignApi({ action: 'campaignStop', campaignId: Number(campaignId) })
+  const code = Number(json?.errorCode ?? 0)
+  if (code !== 0) throw new Error(code === 25 ? 'הקמפיין לא נמצא בטכנוליין' : `שגיאה מהמרכזיה (קוד ${code})`)
+  return true
+}
