@@ -3,6 +3,7 @@ import './globals.css'
 import { createServerClient } from '@/lib/supabase/server'
 import Sidebar from '@/components/Sidebar'
 import { ReminderPopup } from '@/components/ReminderPopup'
+import { IncomingCallPopup } from '@/components/IncomingCallPopup'
 import { RoleProvider, type Role } from '@/components/RoleProvider'
 
 export const metadata: Metadata = {
@@ -38,6 +39,7 @@ export default async function RootLayout({
             <div className="flex flex-col min-h-screen bg-gray-50">
               <Sidebar role={role} name={name} />
               <ReminderPopup />
+              <IncomingCallPopup />
               <main className="flex-1 p-6 pt-16 md:pt-6 overflow-auto">
                 {children}
               </main>
