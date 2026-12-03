@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { Plus, ShoppingCart, Loader2, Trash2, Phone, MapPin, ArrowLeft, Edit2, Mail, KeyRound, X, Save, Star, CalendarClock, StickyNote } from 'lucide-react'
 import Link from 'next/link'
+import { ResidentActivity } from '@/components/ResidentActivity'
 import { PrevNextNav } from '@/components/PrevNextNav'
 import { useParams, useRouter } from 'next/navigation'
 import { STATUS_LABELS, STATUS_COLORS, PAYMENT_STATUS_LABELS, PAYMENT_STATUS_COLORS, formatCurrency, getDebtStatus, stampNewNoteLines, digitsOnly, formatStatusDate, ACCESS_TYPES } from '@/lib/utils'
@@ -593,6 +594,12 @@ export default function ResidentPage() {
             })}
           </div>
         )}
+      </div>
+
+      {/* כרטיס לקוח: תשלומים, הערות מכל ההזמנות, שיחות והודעות קוליות */}
+      <div>
+        <h2 className="text-xl font-semibold text-gray-900 mb-4">כל המידע על הלקוח</h2>
+        <ResidentActivity residentId={residentId} phones={[resident.phone, (resident as any).phone2]} />
       </div>
     </div>
   )

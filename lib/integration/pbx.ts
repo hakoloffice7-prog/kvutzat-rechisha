@@ -113,11 +113,11 @@ export async function readExtensionTree() {
 export async function readNumbers() {
   return readIvr({ action: 'numbersList' })
 }
-export async function readCallHistory(from: string, to: string) {
-  return readIvr({ action: 'callHistory', from, to, limit: '100' })
+export async function readCallHistory(from: string, to: string, phone?: string) {
+  return readIvr({ action: 'callHistory', from, to, limit: '100', ...(phone ? { phone } : {}) })
 }
-export async function readOutboundCalls(from: string, to: string) {
-  return readIvr({ action: 'outboundCalls', from, to, limit: '100' })
+export async function readOutboundCalls(from: string, to: string, phone?: string) {
+  return readIvr({ action: 'outboundCalls', from, to, limit: '100', ...(phone ? { phone } : {}) })
 }
 async function readCampaignApi(body: Record<string, unknown>): Promise<any> {
   const res = await fetch(baseUrl('campaignApi.php'), {

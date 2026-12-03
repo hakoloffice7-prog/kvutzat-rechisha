@@ -103,6 +103,13 @@ type Supplier = { id: string; name: string; category_id: string }
 export default function OrderPage() {
   const params = useParams()
   const router = useRouter()
+  // לשוניות בדף ההזמנה (פרטים / פריטים / תשלומים / הכל) — נזכר בין כניסות
+  type OrderTab = 'details' | 'items' | 'payments' | 'all'
+  const [tab, setTabState] = useState<OrderTab>(() => {
+    try { return ((typeof window !== 'undefined' && localStorage.getItem('orderTab')) as OrderTab) || 'details' } catch { return 'details' }
+  })
+  const setTab = (t: OrderTab) => { setTabState(t); try { localStorage.setItem('orderTab', t) } catch {} }
+  const show = (...tabs: OrderTab[]) => (tab === 'all' || tabs.includes(tab) ? '' : 'hidden')
   const orderId = params.id as string
   const isAdmin = useIsAdmin()
 
@@ -573,11 +580,21 @@ export default function OrderPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* לשוניות */}
+      <div className="flex flex-wrap gap-1 border-b">
+        {([['details', 'פרטים'], ['items', `פריטים (${order.order_items?.length || 0})`], ['payments', `תשלומים (${order.order_payments?.length || 0})`], ['all', 'הכל בדף אחד']] as [OrderTab, string][]).map(([k, label]) => (
+          <button key={k} onClick={() => setTab(k)}
+            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${tab === k ? 'border-blue-600 text-blue-700' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className={tab === 'all' ? 'grid grid-cols-1 lg:grid-cols-3 gap-6' : 'grid grid-cols-1 gap-4 max-w-4xl'}>
         {/* Order Details (Editable) */}
-        <div className="lg:col-span-1 space-y-4">
+        <div className={tab === 'all' ? 'lg:col-span-1 space-y-4' : 'space-y-4'}>
           {/* Customer Details */}
-          <Card>
+          <Card className={show('details')}>
             <CardHeader>
               <CardTitle>פרטי לקוח</CardTitle>
             </CardHeader>
@@ -643,7 +660,7 @@ export default function OrderPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className={show('details')}>
             <CardHeader>
               <CardTitle>פרטי הזמנה</CardTitle>
             </CardHeader>
@@ -992,7 +1009,7 @@ export default function OrderPage() {
           </Card>
 
           {/* Satisfaction Rating */}
-          <Card>
+          <Card className={show('details')}>
             <CardHeader>
               <CardTitle>שביעות רצון</CardTitle>
             </CardHeader>
@@ -1055,7 +1072,7 @@ export default function OrderPage() {
           </Card>
 
           {/* Financial Summary */}
-          <Card>
+          <Card className={show('items', 'payments')}>
             <CardHeader>
               <CardTitle>סיכום כספי</CardTitle>
             </CardHeader>
@@ -1109,8 +1126,8 @@ export default function OrderPage() {
         </div>
 
         {/* Order Items */}
-        <div className="lg:col-span-2 space-y-4">
-          <Card>
+        <div className={tab === 'all' ? 'lg:col-span-2 space-y-4' : 'space-y-4'}>
+          <Card className={show('items')}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>פריטי הזמנה ({order.order_items?.length || 0})</CardTitle>
@@ -1462,7 +1479,7 @@ export default function OrderPage() {
           </Card>
 
           {/* Payment History */}
-          <Card>
+          <Card className={show('payments')}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>תשלומים</CardTitle>

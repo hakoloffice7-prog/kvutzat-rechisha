@@ -30,6 +30,7 @@ import {
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
 import { isStuck } from '@/lib/orderMetrics'
+import { GlobalSearch } from '@/components/GlobalSearch'
 import type { Role } from '@/components/RoleProvider'
 
 // התפריט הראשי — המסכים של העבודה היומית
@@ -143,6 +144,11 @@ export default function Sidebar({ role, name }: { role: Role; name: string | nul
               <span className="truncate">מחובר בתור: <strong>{name}</strong></span>
             </div>
           )}
+        </div>
+
+        {/* חיפוש אחד בכל מסך */}
+        <div className="px-4 pt-3 md:p-0 md:shrink-0">
+          <GlobalSearch onNavigate={() => setIsOpen(false)} />
         </div>
 
         <nav className="flex-1 p-4 space-y-1 md:p-0 md:space-y-0 md:flex md:flex-wrap md:items-center md:gap-1">
