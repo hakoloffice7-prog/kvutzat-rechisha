@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useIsAdmin } from '@/components/RoleProvider'
 import Link from 'next/link'
 import { usePhoneNames } from '@/lib/usePhoneNames'
+import { CopyButton } from '@/components/CopyButton'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Loader2, RefreshCw, FileSpreadsheet, Printer } from 'lucide-react'
@@ -62,6 +63,9 @@ export default function PbxPage() {
   const [report, setReport] = useState<{ id: string; title: string; data: any } | null>(null)
   // שם הלקוח לכל מספר שמופיע במערכת
   const ownerOf = usePhoneNames()
+  // כתובת "שלוחת סטטוס הזמנה" להדבקה בשלוחת API בטכנוליין
+  const [statusUrl, setStatusUrl] = useState('')
+  useEffect(() => { fetch('/api/pbx/status-line-url').then((r) => r.json()).then((j) => j?.ok && setStatusUrl(j.url)).catch(() => {}) }, [])
   const nameOf = (phone: string | null | undefined, fallback?: string) => ownerOf(phone)?.name || fallback || ''
   const Who = ({ phone, fallback }: { phone: string | null | undefined; fallback?: string }) => {
     const o = ownerOf(phone)
@@ -188,6 +192,19 @@ export default function PbxPage() {
           </Button>
         </div>
       </div>
+
+      {statusUrl && (
+        <Card>
+          <CardContent className="p-4 space-y-2 text-sm">
+            <p className="font-semibold">שלוחת "סטטוס הזמנה" — הכתובת להדבקה בטכנוליין</p>
+            <p className="text-gray-500">בניהול שלוחות: יוצרים תת-שלוחה בתפריט הראשי מסוג <b>API</b>, ומדביקים בה את הכתובת הזו. הכתובת סודית — לא לשתף.</p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 rounded bg-gray-100 px-2 py-1 text-xs break-all" dir="ltr">{statusUrl}</code>
+              <CopyButton value={statusUrl} title="העתק כתובת" className="p-2" />
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="flex flex-wrap gap-1 border-b">
         {TABS.map((t) => (
